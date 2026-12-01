@@ -54,8 +54,10 @@ Last updated: Phase 4 complete.
 - [x] Entity extraction: date, timePreference, doctor, destination, language
 - [x] Multilingual: EN/MS/TA/ZH + mixed-language + informal — 16/16 automated cases pass
 - [x] Conversation context (last 10 turns), follow-ups, clarification-on-ambiguity
-- [x] Web Speech STT (Chrome/Edge) with permission handling, live transcript, correction step, error recovery
-- [x] Web Speech TTS with per-language voice detection, speed control, repeat, pause/stop, consent-gated auto-play
+- [x] ILMU ASR (ilmu-asr-v4.2) primary via MediaRecorder (cross-browser, dynamic format) + Web Speech fallback; consent gate; review-before-send; size/duration limits
+- [x] ILMU TTS (ilmu-tts-v2.1) primary (all 4 languages incl. Tamil audio) + Web Speech fallback; speed clamped to official 0.8–1.2; repeat/pause/stop; overlap prevention
+- [x] HTTP 402 out-of-credit handling with graceful text-mode degradation
+- [x] Tamil quick-action buttons (ASR unreliable for Tamil — documented)
 - [x] Avatar states driven by real activity (listening/thinking/speaking/error)
 - [x] Navigation intents wired to existing routes; Phase 5 actions clearly announced as not yet functional
 - [x] docs/AI.md — architecture, safety, language results, limitations

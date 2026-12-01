@@ -4,7 +4,7 @@ import Receptionist, { VoiceWave, MicButton } from '../../components/Receptionis
 import DemoBanner from '../../components/DemoBanner';
 import { useApp, LANGUAGES } from '../../context/AppContext';
 import { useAuth } from '../../context/AuthContext';
-import { useSpeechRecognition, useSpeechSynthesis } from '../../hooks/useSpeech';
+import { useCareLingoTts, useVoiceInput } from '../../hooks/useCareLingoVoice';
 import { sendReceptionistMessage, aiStatus } from '../../services/aiClient';
 
 /** Route targets for navigation intents (existing Phase 2 routes). */
@@ -19,153 +19,135 @@ const NAV_TARGETS = {
   human_assistance: '/app/help',
 };
 
-const DEST_ROUTES = {
-  pharmacy: '/app/navigator',
-  consultation: '/app/navigator',
-  counter: '/app/navigator',
-  toilets: '/app/navigator',
-  lifts: '/app/navigator',
-  waiting: '/app/navigator',
-};
+/** Large Tamil quick-action fallbacks (accessible without voice). */
+const TAMIL_QUICK_ACTIONS = [
+  { label: 'டாக்டர் பாக்கணும்', message: 'எனக்கு டாக்டர் பாக்கணும்' },
+  { label: 'மருந்து எடுக்கணும்', message: 'எனக்கு மருந்து எடுக்கணும்' },
+  { label: 'என் வரிசை எண்', message: 'என் வரிசை எண் என்ன?' },
+  { label: 'மனித உதவி', message: 'எனக்கு மனித உதவி வேண்டும்' },
+];
 
 export default function ReceptionistPage() {
   const navigate = useNavigate();
   const { language, setLanguage, conversation, addMessage, clearConversation } = useApp();
   const { user, demoMode } = useAuth();
-  const [state, setState] = useState('idle'); // idle | listening | thinking | speaking | error
+  const [state, setState] = useState('idle'); // idle|listening|processing|speaking|error
   const [textInput, setTextInput] = useState('');
   const [slowSpeech, setSlowSpeech] = useState(false);
-  const [autoSpeak, setAutoSpeak] = useState(false); // consent-gated
-  const [aiLive, setAiLive] = useState(null); // null unknown, true/false
+  const [autoSpeak, setAutoSpeak] = useState(false); // consent-gated read-aloud
+  const [aiLive, setAiLive] = useState(null);
   const [notice, setNotice] = useState('');
   const [lastAiText, setLastAiText] = useState('');
-  const [correctionFor, setCorrectionFor] = useState(null); // transcript being corrected
+  const [pendingTranscript, setPendingTranscript] = useState(''); // awaiting correction/confirm
+  const [voiceConsent, setVoiceConsent] = useState(() => sessionStorage.getItem('cl_voice_consent') === 'yes');
   const logRef = useRef(null);
   const historyRef = useRef([]);
+  const busyRef = useRef(false);
 
-  const tts = useSpeechSynthesis();
-  const stt = useSpeechRecognition({
+  const tts = useCareLingoTts({ language, slow: slowSpeech });
+
+  const submitMessageRef = useRef(null);
+
+  const voice = useVoiceInput({
     language,
-    onResult: (text) => submitMessage(text),
+    consentGiven: voiceConsent,
+    onTranscript: (text) => {
+      // Never auto-send: show transcript for patient review/correction first
+      setPendingTranscript(text);
+      setState('idle');
+    },
   });
 
-  // Check whether real AI is configured (server-side)
   useEffect(() => {
-    aiStatus()
-      .then((s) => setAiLive(Boolean(s.aiConfigured)))
-      .catch(() => setAiLive(false));
+    aiStatus().then((s) => setAiLive(Boolean(s.aiConfigured))).catch(() => setAiLive(false));
   }, []);
 
-  // Keep animation states in sync with real speech activity
   useEffect(() => {
-    if (tts.speaking) setState('speaking');
-    else if (state === 'speaking') setState('idle');
-  }, [tts.speaking]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (voice.recording) setState('listening');
+    else if (voice.processing) setState('processing');
+    else if (tts.speaking) setState('speaking');
+    else if (['listening', 'processing', 'speaking'].includes(state)) setState('idle');
+  }, [voice.recording, voice.processing, tts.speaking]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (stt.listening) setState('listening');
-    else if (state === 'listening') setState('idle');
-  }, [stt.listening]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (voice.error) setState((s) => (s === 'listening' ? 'idle' : s));
+  }, [voice.error]);
 
   useEffect(() => {
     if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
   }, [conversation]);
 
-  // Execute a recognised intent against existing app routes.
-  // Booking/queue actions are Phase 5 — we announce that instead of faking success.
   const executeIntent = (result) => {
     const { intent, entities } = result;
-
-    // Language change is executed immediately (safe, local)
-    if (intent === 'change_language' && entities.language) {
-      setLanguage(entities.language);
-      return true;
-    }
-    if (intent === 'repeat') {
-      setTimeout(() => repeatLast(), 400);
-      return true;
-    }
-    if (NAV_TARGETS[intent]) {
-      navigate(NAV_TARGETS[intent]);
-      return true;
-    }
-    if (intent === 'navigate_route' && entities.destination && DEST_ROUTES[entities.destination]) {
-      navigate(DEST_ROUTES[entities.destination]);
-      return true;
-    }
-    if (intent.startsWith('navigate_') && DEST_ROENTS_FALLBACK(intent)) {
-      navigate('/app/navigator');
-      return true;
-    }
+    if (intent === 'change_language' && entities.language) { setLanguage(entities.language); return true; }
+    if (intent === 'repeat') { setTimeout(() => repeatLast(), 400); return true; }
+    if (NAV_TARGETS[intent]) { navigate(NAV_TARGETS[intent]); return true; }
+    if (intent === 'navigate_route' && entities.destination) { navigate('/app/navigator'); return true; }
+    if (intent.startsWith('navigate_')) { navigate('/app/navigator'); return true; }
     if (['book_appointment', 'reschedule_appointment', 'cancel_appointment'].includes(intent)) {
-      setNotice('📋 Appointment actions become fully functional in Phase 5 — nothing has been booked. Opening the booking page so you can see the current demo flow.');
+      setNotice('📋 Appointment actions become fully functional in Phase 5 — nothing has been booked. Opening the booking page for the demo flow.');
       return false;
     }
     if (intent === 'check_queue') {
-      setNotice('🔢 The queue shown on the Queue page is demonstration data — live queue numbers arrive in Phase 5.');
+      setNotice('🔢 The queue page shows demonstration data — live queue numbers arrive in Phase 5.');
       return false;
     }
     return false;
   };
 
-  const DEST_ROENTS_FALLBACK = (intent) =>
-    ['navigate_pharmacy', 'navigate_consultation', 'navigate_counter', 'navigate_toilets', 'navigate_lifts', 'navigate_waiting'].includes(intent);
+  const speakReply = (text) => {
+    if (autoSpeak && tts) {
+      tts.speak(text); // 'speaking' state syncs via tts.speaking effect
+    } else {
+      setState('idle');
+    }
+  };
 
   const submitMessage = async (text) => {
-    const msg = text.trim();
-    if (!msg || state === 'thinking') return; // prevent duplicate submissions
-    tts.stopSpeaking();
+    const msg = (text || '').trim();
+    if (!msg || busyRef.current) return; // duplicate submission guard
+    busyRef.current = true;
+    tts.stop(); // prevent overlapping playback
     addMessage('user', msg);
     historyRef.current.push({ role: 'user', text: msg });
     setState('thinking');
     setNotice('');
-
     try {
-      const result = await sendReceptionistMessage({
-        message: msg,
-        language,
-        history: historyRef.current.slice(-10),
-      });
+      const result = await sendReceptionistMessage({ message: msg, language, history: historyRef.current.slice(-10) });
       addMessage('ai', result.reply);
       historyRef.current.push({ role: 'ai', text: result.reply });
       setLastAiText(result.reply);
-
       const handled = executeIntent(result);
-      if (handled) {
-        setState('idle');
-      } else {
-        // Speak the reply (only with consent) and show speaking state while audio plays
-        if (autoSpeak && tts.supported) {
-          tts.speak(result.reply, { lang: language, rate: slowSpeech ? 0.6 : 0.9 });
-        } else {
-          setState('idle');
-        }
-      }
+      if (!handled) speakReply(result.reply);
+      else setState('idle');
     } catch (err) {
       setState('error');
-      const friendly = err.code === 'ai_not_configured'
-        ? 'The AI service is not configured on the server yet.'
-        : err.message || 'Something went wrong. Please try again.';
-      addMessage('ai', `⚠️ ${friendly}`);
+      addMessage('ai', `⚠️ ${err.message || 'Something went wrong. Please try again.'}`);
       setTimeout(() => setState('idle'), 2500);
+    } finally {
+      busyRef.current = false;
     }
   };
+  submitMessageRef.current = submitMessage;
 
-  const toggleMic = () => {
-    if (stt.listening) {
-      stt.stop();
-    } else {
-      if (tts.speaking) tts.stopSpeaking();
-      stt.start();
-    }
+  const toggleMic = async () => {
+    if (voice.recording) { voice.stop(); return; }
+    if (voice.processing) return;
+    if (!voiceConsent) return; // consent card handles this
+    tts.stop();
+    await voice.start();
+  };
+
+  const grantVoiceConsent = () => {
+    sessionStorage.setItem('cl_voice_consent', 'yes');
+    setVoiceConsent(true);
+    voice.grantConsent();
   };
 
   const repeatLast = () => {
-    if (!lastAiText || !tts.supported) {
-      setNotice('Nothing to repeat yet, or voice playback is unsupported in this browser.');
-      return;
-    }
-    tts.speak(lastAiText, { lang: language, rate: slowSpeech ? 0.6 : 0.9 });
+    if (!lastAiText) { setNotice('Nothing to repeat yet.'); return; }
+    tts.stop();
+    tts.speak(lastAiText);
   };
 
   const clearAll = () => {
@@ -173,33 +155,49 @@ export default function ReceptionistPage() {
     historyRef.current = [];
     setLastAiText('');
     setNotice('');
-    tts.stopSpeaking();
+    setPendingTranscript('');
+    tts.stop();
   };
 
-  const micStatus = stt.listening ? 'Listening… tap to stop' : 'Tap to speak';
+  const micLabel = voice.recording ? 'Listening… tap to stop'
+    : voice.processing ? 'Processing your speech…'
+    : 'Tap to speak';
+
+  const langName = LANGUAGES.find((l) => l.code === language)?.native || 'English';
+  const isTamil = language === 'ta';
 
   return (
     <div className="page" style={{ maxWidth: 760 }}>
       <DemoBanner>
-        {aiLive === false && (
-          <>AI service not configured on the server — replies are unavailable right now.</>
-        )}
-        {aiLive && (
-          <>🤖 <strong>Live ILMU AI</strong> integration. Appointment bookings/queue numbers become
-          real in Phase 5 — the assistant will never claim a booking was made.</>
-        )}
+        {aiLive === false && <>AI service not configured on the server — replies are unavailable right now.</>}
+        {aiLive && <>🤖 <strong>Live ILMU AI</strong> + <strong>ILMU voice services</strong> (TTS &amp; speech recognition). Appointment bookings/queue numbers become real in Phase 5.</>}
         {aiLive === null && <>Checking AI service…</>}
       </DemoBanner>
 
-      {stt.error && (
-        <div className="notice" style={{ marginBottom: '1rem', borderColor: '#fecaca', background: '#fef2f2', color: '#b91c1c' }}>
-          🎙️ {stt.error}
+      {/* Voice privacy consent — required once per session before any recording */}
+      {!voiceConsent && (
+        <div className="card" style={{ marginBottom: '1.2rem' }}>
+          <h3>🎤 Allow voice features?</h3>
+          <p style={{ color: 'var(--muted)', fontSize: '0.98rem' }}>
+            When you use the microphone, your recording is sent securely to our speech service
+            (ILMU AI) to convert it to text. Recordings are <strong>never stored</strong> by CareLingo
+            and are processed only in memory. You can also type your message instead.
+          </p>
+          <div style={{ display: 'flex', gap: '0.8rem', flexWrap: 'wrap' }}>
+            <button className="btn btn-primary" onClick={grantVoiceConsent}>✅ Allow voice</button>
+            <button className="btn btn-ghost" onClick={() => setNotice('Voice features stay off. You can type below — everything works by text too.')}>Not now</button>
+          </div>
         </div>
       )}
-      {!stt.supported && (
+
+      {(voice.error || tts.lastError) && (
+        <div className="notice" style={{ marginBottom: '1rem', borderColor: '#fecaca', background: '#fef2f2', color: '#b91c1c' }}>
+          🎙️ {voice.error || (tts.lastError === 'speech_out_of_credits' ? 'Voice playback is temporarily unavailable (service out of credits) — text display continues normally.' : 'Voice service issue — using browser fallback or text.')}
+        </div>
+      )}
+      {!voice.supported && (
         <div className="notice" style={{ marginBottom: '1rem' }}>
-          ℹ️ Voice input is not supported in this browser. Please use <strong>Chrome or Edge</strong> on
-          desktop/Android, or type your message below — everything also works by text.
+          ℹ️ Voice input is not supported in this browser. Please type your message below — everything also works by text.
         </div>
       )}
       {notice && <div className="notice" style={{ marginBottom: '1rem' }}>{notice}</div>}
@@ -209,88 +207,85 @@ export default function ReceptionistPage() {
         <VoiceWave active={state === 'listening' || state === 'speaking'} />
       </div>
 
-      <p style={{ textAlign: 'center', color: 'var(--muted)', fontSize: '0.95rem', minHeight: 24 }}>
-        🎙️ {micStatus}
-        {stt.transcript && stt.listening && (
-          <span style={{ display: 'block', color: 'var(--teal-700)', fontWeight: 600 }}>"{stt.transcript}"</span>
-        )}
+      <p style={{ textAlign: 'center', color: 'var(--muted)', fontSize: '0.95rem', minHeight: 40 }}>
+        🎙️ {micLabel}
+        {voice.recording && <span style={{ display: 'block', color: 'var(--blue-600)', fontWeight: 600 }}>🔴 Recording — tap the microphone to finish</span>}
       </p>
 
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '1rem', marginBottom: '1.2rem' }}>
-        <MicButton active={stt.listening} onClick={toggleMic} disabled={state === 'thinking'} />
+        <MicButton
+          active={voice.recording}
+          onClick={toggleMic}
+          disabled={voice.processing || busyRef.current || !voiceConsent}
+          label={voice.recording ? 'Stop recording' : 'Start recording'}
+        />
       </div>
 
-      {/* Correct recognised speech before sending */}
-      {stt.transcript && !stt.listening && (
+      {/* Review & correct recognised speech before submission — never auto-sent */}
+      {pendingTranscript && (
         <div className="card" style={{ marginBottom: '1.2rem' }}>
-          <p style={{ fontWeight: 600, marginBottom: 6 }}>Did we hear you correctly?</p>
+          <p style={{ fontWeight: 700, marginBottom: 6 }}>We heard — please check before sending:</p>
           <input
             className="input"
-            value={stt.transcript}
-            onChange={(e) => stt.setTranscript(e.target.value)}
+            value={pendingTranscript}
+            onChange={(e) => setPendingTranscript(e.target.value)}
             aria-label="Correct the recognised speech"
+            style={{ fontSize: '1.15rem' }}
           />
-          <div style={{ display: 'flex', gap: '0.7rem', marginTop: '0.8rem' }}>
+          <div style={{ display: 'flex', gap: '0.7rem', marginTop: '0.8rem', flexWrap: 'wrap' }}>
             <button
               className="btn btn-primary"
-              onClick={() => { const t = stt.transcript; stt.setTranscript(''); submitMessage(t); }}
-              disabled={!stt.transcript.trim()}
+              onClick={() => { const t = pendingTranscript; setPendingTranscript(''); submitMessage(t); }}
+              disabled={!pendingTranscript.trim()}
             >
               ✅ Send
             </button>
-            <button className="btn btn-ghost" onClick={() => stt.setTranscript('')}>✖ Discard</button>
+            <button className="btn btn-ghost" onClick={() => { setPendingTranscript(''); voice.start(); }}>🔄 Try again</button>
+            <button className="btn btn-ghost" onClick={() => setPendingTranscript('')}>✖ Discard</button>
           </div>
         </div>
       )}
 
       <div className="grid grid-2" style={{ marginBottom: '1.4rem' }}>
         <button className="btn btn-secondary" onClick={repeatLast} disabled={!lastAiText}>🔁 Repeat instruction</button>
-        <button
-          className="btn btn-secondary"
-          onClick={() => setSlowSpeech((s) => !s)}
-          aria-pressed={slowSpeech}
-        >
+        <button className="btn btn-secondary" onClick={() => setSlowSpeech((s) => !s)} aria-pressed={slowSpeech}>
           🐢 Slow speech: {slowSpeech ? 'ON' : 'OFF'}
         </button>
-        <button
-          className="btn btn-secondary"
-          onClick={() => setAutoSpeak((s) => !s)}
-          aria-pressed={autoSpeak}
-          disabled={!tts.supported}
-        >
+        <button className="btn btn-secondary" onClick={() => setAutoSpeak((s) => !s)} aria-pressed={autoSpeak}>
           🔊 Auto read-aloud: {autoSpeak ? 'ON' : 'OFF'}
         </button>
-        {tts.speaking ? (
-          <button className="btn btn-danger" onClick={() => tts.stopSpeaking()}>⏹ Stop voice</button>
-        ) : (
-          <button className="btn btn-ghost" onClick={pauseResumeSafe(tts)}>⏸ Pause voice</button>
-        )}
+        {tts.speaking
+          ? <button className="btn btn-danger" onClick={() => tts.stop()}>⏹ Stop voice</button>
+          : <button className="btn btn-ghost" onClick={() => tts.pause()}>⏸ Pause voice</button>}
       </div>
 
       <div style={{ display: 'flex', gap: '0.7rem', alignItems: 'center', marginBottom: '1.4rem', flexWrap: 'wrap' }}>
         <label htmlFor="tts-lang" style={{ fontWeight: 600 }}>Voice language:</label>
-        <select
-          id="tts-lang"
-          className="select"
-          style={{ maxWidth: 220 }}
-          value={language || 'en'}
-          onChange={(e) => setLanguage(e.target.value)}
-        >
-          {LANGUAGES.map((l) => (
-            <option key={l.code} value={l.code}>{l.native} ({l.enName})</option>
-          ))}
+        <select id="tts-lang" className="select" style={{ maxWidth: 220 }} value={language || 'en'} onChange={(e) => setLanguage(e.target.value)}>
+          {LANGUAGES.map((l) => <option key={l.code} value={l.code}>{l.native} ({l.enName})</option>)}
         </select>
-        {tts.supported && (() => {
-          const { voice, exact } = tts.pickVoice ? tts.pickVoice(language || 'en') : { voice: null, exact: false };
-          return voice ? (
-            <span className={`badge ${exact ? 'badge-ok' : 'badge-warn'}`}>
-              {exact ? `Voice found: ${voice.name}` : `No ${language} voice — using ${voice.name}`}
-            </span>
-          ) : (
-            <span className="badge badge-warn">No installed voice for this language</span>
-          );
-        })()}
+        <span className={`badge ${tts.ilmuAvailable ? 'badge-ok' : 'badge-warn'}`}>
+          {tts.ilmuAvailable ? 'ILMU cloud voice' : 'Browser voice fallback'}
+        </span>
       </div>
+
+      {/* Tamil quick-action fallback buttons (large, accessible) */}
+      {isTamil && (
+        <div className="card" style={{ marginBottom: '1.4rem' }}>
+          <h3>விரைவு விருப்பங்கள் (Quick actions)</h3>
+          <p style={{ color: 'var(--muted)', fontSize: '0.95rem' }}>
+            குரல் அங்கீகாரம் தமிழில் சில நேரம் தவறாக இருக்கலாம் — இந்த பெரிய பொத்தான்களை பயன்படுத்தவும்.
+            (Voice recognition in Tamil can be unreliable — use these large buttons instead.)
+          </p>
+          <div className="grid grid-2">
+            {TAMIL_QUICK_ACTIONS.map((a) => (
+              <button key={a.label} className="lang-card" style={{ fontSize: '1.15rem', padding: '1.1rem' }} onClick={() => submitMessage(a.message)}>
+                {a.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       <h2 style={{ fontSize: '1.2rem' }}>Conversation</h2>
       <div className="chat-log" ref={logRef} aria-live="polite">
@@ -301,9 +296,7 @@ export default function ReceptionistPage() {
           </div>
         )}
         {conversation.map((m, i) => (
-          <div key={i} className={`bubble ${m.role === 'ai' ? 'ai' : 'user'}`}>
-            {m.text}
-          </div>
+          <div key={i} className={`bubble ${m.role === 'ai' ? 'ai' : 'user'}`}>{m.text}</div>
         ))}
         {state === 'thinking' && <div className="bubble ai">💭 …</div>}
       </div>
@@ -311,44 +304,29 @@ export default function ReceptionistPage() {
       <form
         className="card"
         style={{ marginTop: '1rem', display: 'flex', gap: '0.7rem' }}
-        onSubmit={(e) => {
-          e.preventDefault();
-          const t = textInput;
-          setTextInput('');
-          submitMessage(t);
-        }}
+        onSubmit={(e) => { e.preventDefault(); const t = textInput; setTextInput(''); submitMessage(t); }}
       >
         <input
-          className="input"
-          style={{ flex: 1 }}
+          className="input" style={{ flex: 1 }}
           placeholder="Or type your message here…"
           value={textInput}
           onChange={(e) => setTextInput(e.target.value)}
           aria-label="Type a message"
           maxLength={500}
         />
-        <button type="submit" className="btn btn-primary" disabled={!textInput.trim() || state === 'thinking'}>Send</button>
+        <button type="submit" className="btn btn-primary" disabled={!textInput.trim() || busyRef.current}>Send</button>
       </form>
 
       <div style={{ display: 'flex', gap: '0.8rem', marginTop: '1.2rem', flexWrap: 'wrap' }}>
-        <button className="btn btn-ghost" onClick={clearAll} disabled={!conversation.length}>
-          🗑️ Clear conversation
-        </button>
+        <button className="btn btn-ghost" onClick={clearAll} disabled={!conversation.length}>🗑️ Clear conversation</button>
         <Link to="/app/help" className="btn btn-danger">🙋 Request human assistance</Link>
       </div>
 
       {demoMode && (
         <div className="demo-banner" style={{ marginTop: '1.2rem' }}>
-          🧪 Demo session — Firebase not configured; the AI endpoint requires a signed-in account.
+          🧪 Demo session — Firebase not configured; the AI endpoints require a signed-in account.
         </div>
       )}
     </div>
   );
-}
-
-function pauseResumeSafe(tts) {
-  return () => {
-    if (tts.speaking) tts.pause();
-    else tts.resume();
-  };
 }

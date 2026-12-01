@@ -12,7 +12,7 @@ Built for the ILMUcode Jom Bina Hackathon 2026.
 - **Backend:** Node.js + Express (`server/`)
 - **Database/Auth:** Firebase Authentication + Firestore (Phase 3 — implemented)
 - **AI:** ILMU AI API — real integration (Phase 4 — implemented, see [docs/AI.md](docs/AI.md))
-- **Voice:** Web Speech API recognition + synthesis (Phase 4 — implemented)
+- **Voice:** ILMU TTS/ASR (ilmu-tts-v2.1 / ilmu-asr-v4.2) primary + Web Speech fallback (Phase 4 — implemented, see [docs/AI.md](docs/AI.md))
 - **OCR:** appointment card scanning (Phase 6)
 
 ## Project Structure

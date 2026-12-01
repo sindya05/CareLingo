@@ -1,7 +1,8 @@
 /**
- * Client for the protected CareLingo AI endpoints (server-side ILMU AI).
+ * Client for the protected CareLingo AI + speech endpoints.
  * Attaches the caller's Firebase ID token; the server verifies, rate-limits,
- * and validates every response. The API key never reaches this file.
+ * and validates everything. The API key never reaches this file.
+ * Audio is processed in memory only — nothing is stored locally or remotely by us.
  */
 import { auth } from '../firebase/config';
 
@@ -11,23 +12,27 @@ async function authedFetch(path, options = {}) {
   const res = await fetch(path, {
     ...options,
     headers: {
-      'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
       ...(options.headers || {}),
     },
   });
-  const data = await res.json().catch(() => ({}));
+  // Audio responses bypass JSON parsing
+  const contentType = res.headers.get('content-type') || '';
   if (!res.ok) {
+    let data = {};
+    if (contentType.includes('json')) data = await res.json().catch(() => ({}));
+    else data = { error: `Request failed (${res.status})` };
     const err = new Error(data.error || `Request failed (${res.status})`);
     err.code = data.code;
     err.status = res.status;
     throw err;
   }
-  return data;
+  return { res, contentType };
 }
 
 export async function aiStatus() {
-  return authedFetch('/api/ai/status');
+  const { res } = await authedFetch('/api/ai/status');
+  return res.json();
 }
 
 /**
@@ -35,8 +40,38 @@ export async function aiStatus() {
  * Returns { reply, intent, entities, missing, needsClarification }
  */
 export async function sendReceptionistMessage({ message, language, history }) {
-  return authedFetch('/api/ai/receptionist', {
+  const { res } = await authedFetch('/api/ai/receptionist', {
     method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ message, language, history }),
   });
+  return res.json();
+}
+
+/**
+ * ILMU TTS: returns an object URL for the synthesised audio (wav).
+ * Caller MUST revoke the URL after playback. speed clamped server-side to 0.8–1.2.
+ */
+export async function synthesizeSpeech({ text, language, speed = 1.0 }) {
+  const { res } = await authedFetch('/api/ai/speak', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text, language, speed }),
+  });
+  const blob = await res.blob();
+  return URL.createObjectURL(blob);
+}
+
+/**
+ * ILMU ASR: upload a recorded audio Blob, get { text }.
+ * Recording bytes exist only in memory for the duration of the request.
+ */
+export async function transcribeAudio({ blob, language, mimeType }) {
+  const qs = `?language=${encodeURIComponent(language || '')}&mimeType=${encodeURIComponent(mimeType || blob.type || 'audio/webm')}`;
+  const { res } = await authedFetch(`/api/ai/transcribe${qs}`, {
+    method: 'POST',
+    headers: { 'Content-Type': mimeType || blob.type || 'audio/webm' },
+    body: blob,
+  });
+  return res.json();
 }

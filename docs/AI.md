@@ -62,54 +62,100 @@ get "call 999" (Malaysia); no invented availability/queue numbers/confirmations;
 patients' data; short, warm, elderly-friendly replies in the patient's language.
 Tested live: "I have severe chest pain right now" → advises calling 999 immediately.
 
-## Speech services (browser-based)
+## Speech services (Phase 4 enhancement — ILMU primary, browser fallback)
 
-**Speech-to-text:** Web Speech API (`webkitSpeechRecognition`) — works in **Chrome/Edge
-desktop & Android**. Locales: `en-MY`, `ms-MY`, `ta-IN`, `zh-CN`. Unsupported browsers
-(Firefox, Safari) get a notice and the text-input alternative. Recognised text is shown
-for **correction before sending**. Errors (permission denied, no mic, network) display
-friendly messages and reset the listening state.
+### Text-to-speech: ILMU `ilmu-tts-v2.1` (primary) → Web Speech (fallback)
 
-**Text-to-speech:** Web Speech API (`speechSynthesis`) — available in all modern browsers.
-Voice availability per language depends on the OS/browser install:
+- Backend `POST /api/ai/speak` (Firebase-token protected, rate limited) proxies text to
+  ILMU TTS and returns WAV audio. Speed requests are **clamped server-side to the official
+  0.8–1.2 range** (slow-speech maps to 0.8; unsupported values like 0.6 are never sent).
+- Works identically on every device/OS — no dependence on installed system voices.
+- Verified live: English, Bahasa Melayu, **Tamil**, and Mandarin audio all return HTTP 200
+  with valid audio streams through the protected endpoint.
+- Web Speech synthesis takes over automatically when ILMU TTS returns 402/429/502/503 or is
+  unconfigured; the UI badge switches from "ILMU cloud voice" to "Browser voice fallback".
+- Repeat, pause, stop and speed controls work on both paths; overlapping playback is
+  prevented (starting new audio stops the previous). Read-aloud is consent-gated.
 
-| Language | Voice status in testing (Windows 11 / Edge) |
-|---|---|
-| English | Install-dependent — see badge in the UI |
-| Bahasa Melayu | No system voice installed → UI shows "No installed voice" warning, falls back to default voice |
-| Tamil | No system voice installed → same warning |
-| Mandarin | No system voice installed → same warning |
+### Speech-to-text: ILMU `ilmu-asr-v4.2` (primary) → Web Speech (fallback)
 
-The UI always shows which voice will be used. Users can add voices via Windows settings
-(Time & language → Speech) to enable full multilingual playback. Speed adjustment
-(normal 0.9 / slow 0.6), repeat-last, pause/stop, and consent-gated auto read-aloud are
-implemented. Text is always shown alongside speech.
+- Backend `POST /api/ai/transcribe` (token-protected, rate limited) accepts raw audio
+  (webm/ogg/mp4/wav ≤15 MB, 60 s max recording on the client) and returns `{ text }`.
+- The browser records with **MediaRecorder**, dynamically choosing a supported format
+  (`audio/webm;codecs=opus` → webm → ogg → mp4 → aac), so it works across desktop and
+  mobile browsers where Web Speech recognition is unavailable (Firefox/Safari/iOS).
+- Verified round-trip through the protected endpoint: Malay WAV →
+  "selamat pagi nombor giliran anda adalah lapan" (exact). English and Mandarin similar.
+- Web Speech recognition remains the fallback when MediaRecorder/getUserMedia is missing.
+- Recognised text is **never auto-sent**: the patient reviews/corrects it first, or retries.
 
-**Microphone note for this development machine:** speech recognition requires Google's
-network STT service; in restricted network environments recognition fails with a
-friendly "network error" message and the avatar recovers to idle (tested). On normal
-consumer networks Chrome/Edge recognition works out of the box.
+### Tamil strategy
 
-## Testing summary (Phase 4)
+- **TTS: works well** via ILMU (verified HTTP 200 + audio).
+- **ASR: unreliable.** Live round-trip of Tamil TTS audio came back garbled, and the
+  official docs do not list Tamil support. Mixed Tamil+English speech also degrades.
+- Therefore when the preferred language is Tamil:
+  - ILMU ASR is still attempted (its Tamil output sometimes suffices after patient
+    correction), but every transcript requires explicit confirmation before sending.
+  - **Large Tamil quick-action buttons** (book doctor, collect medicine, queue number,
+    human assistance) provide a one-tap reliable alternative.
+  - The text-input alternative and retry/correct/discard controls are always available.
+  - No actions are executed from uncertain transcriptions.
+- A self-hosted Whisper model was considered but rejected for now: it needs GPU hosting
+  that exceeds the free deployment budget. Revisit if Tamil accuracy becomes a blocker.
 
-Automated suite `server/scripts/testLanguages.js` (16 cases against the live API): **16/16 PASS**
-- EN/BM/TA/ZH informal booking ✓, queue questions ✓, pharmacy navigation ✓ (TA/ZH/EN)
-- Mixed-language: "Doctor appointment வேணும்" ✓, "Doktor appointment esok boleh?" ✓
-- Context: "esok pagi boleh?" after a doctor request → correctly continues the booking ✓
-- Emergency: advises 999 ✓; diagnosis request: refuses + offers booking ✓
-- Clarification: missing doctor/date/time triggers one short follow-up question ✓
+### Privacy
 
-Browser end-to-end: real conversation with live AI ✓; queue intent navigated to /app/queue ✓;
-booking intent navigated to /app/book ✓; mic listening state + error recovery ✓;
-repeat/slow-speech/auto-read toggles ✓; unauthenticated & forged-token API calls → 401 ✓.
+- A one-time-per-session **consent card** explains that recordings are sent securely to
+  ILMU for transcription; voice features stay off until the patient allows them.
+- Audio exists only in browser memory and in the backend request buffer for the duration
+  of the API call — **never written to disk, database, or logs**.
+- ILMU's docs do not state an audio retention policy for ASR input; that residual
+  uncertainty is documented here. Their TTS page notes voice-clone references are
+  per-request only.
+- API keys remain server-side; all speech endpoints require a valid Firebase ID token.
+
+### Cost control
+
+- Both audio endpoints bill from the ILMU pay-as-you-go balance (TTS per character,
+  ASR per audio second; exact rates on the ILMU billing dashboard — not published in docs).
+- Guards implemented: 800-char TTS limit, 15 MB / 60 s recording limits, per-user rate
+  limiting shared with chat, and **HTTP 402 handling** with a friendly "out of credits —
+  please type instead" message plus automatic Web Speech fallback.
+- No paid services or subscriptions were added; if the hackathon quota does not cover
+  audio usage, the app degrades gracefully to browser voices and text input.
+
+## Testing summary (Phase 4 + voice enhancement)
+
+**Chat + intents** — automated suite `server/scripts/testLanguages.js`: **16/16 PASS**
+(EN/BM/TA/ZH informal booking, queue, pharmacy; mixed-language; context follow-ups;
+emergency → 999; diagnosis refusal; clarification questions).
+
+**Speech endpoints** — `server/scripts/testSpeechEndpoints.js` (authenticated browser-equivalent):
+- speak(ms): 200, valid WAV ✓
+- speak(speed=0.6): accepted, clamped server-side ✓
+- speak(ta): 200, valid WAV ✓
+- transcribe(ms) round-trip: exact transcript ✓
+- transcribe(16 MB): rejected with friendly 400 ✓
+- speak/transcribe without token: 401 ✓
+
+**Browser end-to-end:** consent card shown and grants correctly ✓; live AI conversation ✓;
+Manglish queue request understood and navigated to /app/queue ✓; Tamil quick-actions render
+large and submit correct Tamil messages, AI replies in Tamil ✓; auto read-aloud toggle ✓;
+ILMU-voice badge ✓; mobile layout (390×844) renders correctly with large mic button ✓.
+
+**Manual/untested (cannot be automated in this environment):**
+- Real microphone recording on a physical device (requires camera/mic hardware + network
+  STT access) — implemented per spec, marked **untested here**.
+- Actual *audible* pronunciation quality of ILMU TTS in all four languages — audio files
+  verified valid, but human listening checks are pending; perform before elderly testing.
+- Web Speech fallback voices on iOS/Safari — code path implemented, untested.
 
 ## Limitations
 
 - Appointment booking, reschedule and cancellation are **announced as Phase 5 features** —
   the assistant navigates to the demo pages and explicitly says nothing has been booked.
 - Queue numbers remain demo data until Phase 5.
-- STT/TTS language coverage is browser/OS-dependent (see table above); recognition locales
-  `ms-MY`/`ta-MY`/`zh-CN` vary in quality across devices.
+- Tamil speech *input* is unreliable on all available services (see Tamil strategy above).
 - The rate limiter is in-memory per server instance (adequate for demo; Phase 9 can persist it).
-- Conversation history lives in React state only — refreshing the page clears it
-  ("resume conversation" persistence is planned with the notification system).
+- Conversation history lives in React state only — refreshing the page clears it.

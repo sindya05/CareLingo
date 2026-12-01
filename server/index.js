@@ -4,6 +4,7 @@ require('dotenv').config();
 
 const { initAdmin, verifyAuth } = require('./firebaseAdmin');
 const aiRoutes = require('./routes/ai');
+const speechRoutes = require('./routes/speech');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -35,6 +36,25 @@ app.post('/api/auth/verify-admin', verifyAuth(true), (req, res) => {
 
 // ILMU AI endpoints (authenticated + rate limited)
 app.use('/api/ai', aiRoutes);
+
+// Speech endpoints (TTS + ASR proxies) — raw body for audio, parsed inside route
+app.use('/api/ai', (req, res, next) => {
+  if (req.path === '/transcribe') {
+    // Raw-body capture; size limit enforced in the route
+    const chunks = [];
+    let size = 0;
+    let aborted = false;
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > 20 * 1024 * 1024) { aborted = true; res.status(400).json({ error: 'Audio too large (max 20 MB).', code: 'asr_too_large' }); req.destroy(); return; }
+      chunks.push(c);
+    });
+    req.on('end', () => { if (!aborted) { req.rawBody = Buffer.concat(chunks); next(); } });
+    req.on('error', () => {});
+  } else {
+    next();
+  }
+}, speechRoutes);
 
 // Example of a generic protected endpoint for later phases
 app.get('/api/protected/ping', verifyAuth(false), (req, res) => {
