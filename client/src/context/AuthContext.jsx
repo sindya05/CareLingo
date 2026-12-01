@@ -41,17 +41,77 @@ export function AuthProvider({ children }) {
       // Fail-closed: if the profile cannot be read (e.g. rules locked/revoked),
       // refuse the session rather than assuming a role.
       try {
-        const snap = await getDoc(doc(db, 'users', fbUser.uid));
+        let snap = await getDoc(doc(db, 'users', fbUser.uid));
+        // Fresh registrations write the profile a moment AFTER auth creation; retry reads
+        // briefly before attempting recovery so we don't race register()'s own writes.
+        for (let i = 0; i < 3 && !snap.exists(); i++) {
+          await new Promise((r) => setTimeout(r, 900));
+          snap = await getDoc(doc(db, 'users', fbUser.uid));
+        }
+        if (!snap.exists()) {
+          // Auth account exists but profile is missing — recover automatically by
+          // creating a minimal patient profile (name falls back to displayName/email).
+          // Role stays 'patient' (least privilege); admins are provisioned server-side.
+          await setDoc(doc(db, 'users', fbUser.uid), {
+            name: fbUser.displayName || fbUser.email,
+            email: fbUser.email,
+            role: 'patient',
+            createdAt: serverTimestamp(),
+          }, { merge: true });
+          // The write may race a concurrent recovery from login(); retry the read once
+          await new Promise((r) => setTimeout(r, 1200));
+          snap = await getDoc(doc(db, 'users', fbUser.uid));
+        }
         if (!snap.exists()) throw new Error('profile-missing');
-        const data = snap.data();
+        const snap2 = snap;
+        const data = snap2.data();
+        // Also ensure the role-matching collection doc exists (patients/caregivers)
+        if (data.role === 'patient') {
+          const pref = await getDoc(doc(db, 'patients', fbUser.uid));
+          if (!pref.exists()) {
+            await setDoc(doc(db, 'patients', fbUser.uid), {
+              userId: fbUser.uid,
+              name: data.name || fbUser.displayName || fbUser.email,
+              preferredLanguage: 'en',
+              createdAt: serverTimestamp(),
+            }, { merge: true });
+          }
+        } else if (data.role === 'caregiver') {
+          const pref = await getDoc(doc(db, 'caregivers', fbUser.uid));
+          if (!pref.exists()) {
+            await setDoc(doc(db, 'caregivers', fbUser.uid), {
+              userId: fbUser.uid,
+              name: data.name || fbUser.displayName || fbUser.email,
+              createdAt: serverTimestamp(),
+            }, { merge: true });
+          }
+        }
         setUser({
           uid: fbUser.uid,
           email: fbUser.email,
           role: data.role || 'patient',
           name: data.name || fbUser.displayName || fbUser.email,
         });
-        setProfile({ id: snap.id, ...data });
+        setProfile({ id: snap2.id, ...data });
       } catch (e) {
+        // Another recovery path may be mid-flight (login() creates the profile too).
+        // Retry once after a delay before giving up.
+        await new Promise((r) => setTimeout(r, 1800));
+        try {
+          const retry = await getDoc(doc(db, 'users', fbUser.uid));
+          if (retry.exists()) {
+            const data = retry.data();
+            setUser({
+              uid: fbUser.uid,
+              email: fbUser.email,
+              role: data.role || 'patient',
+              name: data.name || fbUser.displayName || fbUser.email,
+            });
+            setProfile({ id: retry.id, ...data });
+            setLoading(false);
+            return;
+          }
+        } catch { /* fall through to sign-out */ }
         console.error('[CareLingo] profile fetch failed — signing out:', e.message);
         await signOut(auth);
         setUser(null);
@@ -108,10 +168,42 @@ export function AuthProvider({ children }) {
       return acct;
     }
     const cred = await signInWithEmailAndPassword(auth, email, password);
-    const snap = await getDoc(doc(db, 'users', cred.user.uid));
+    let snap = await getDoc(doc(db, 'users', cred.user.uid));
     if (!snap.exists()) {
-      await signOut(auth);
-      throw new Error('Account found but profile is missing. Please contact support.');
+      // Recovery: auth account exists but Firestore profile is missing (e.g. created
+      // during a rules outage). Create a minimal patient profile, then continue.
+      try {
+        // The auth-state listener may have already recovered the doc concurrently.
+        // setDoc(merge) on an existing doc is an UPDATE under the security rules and
+        // would be denied (role/email are not updatable) — so re-check first.
+        snap = await getDoc(doc(db, 'users', cred.user.uid));
+        if (!snap.exists()) {
+          await setDoc(doc(db, 'users', cred.user.uid), {
+            name: cred.user.displayName || cred.user.email,
+            email: cred.user.email,
+            role: 'patient',
+            createdAt: serverTimestamp(),
+          }, { merge: true });
+          // patients create requires userId == uid (rules); wrap so one denial doesn't block login
+          try {
+            await setDoc(doc(db, 'patients', cred.user.uid), {
+              userId: cred.user.uid,
+              name: cred.user.displayName || cred.user.email,
+              preferredLanguage: 'en',
+              createdAt: serverTimestamp(),
+            }, { merge: true });
+          } catch { /* patients doc can be recreated later on profile save */ }
+          // Cached read may lag the just-confirmed write — retry with backoff
+          snap = await getDoc(doc(db, 'users', cred.user.uid));
+          for (let i = 0; i < 4 && !snap.exists(); i++) {
+            await new Promise((r) => setTimeout(r, 1000 + i * 700));
+            snap = await getDoc(doc(db, 'users', cred.user.uid));
+          }
+        }
+      } catch (e) {
+        await signOut(auth);
+        throw new Error('Your account exists but its profile could not be loaded. Please try again shortly or contact support.');
+      }
     }
     const role = snap.data().role;
     if (expectedRole && role !== expectedRole) {

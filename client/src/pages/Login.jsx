@@ -25,20 +25,28 @@ export default function Login() {
     if (mode === 'register' && !form.name.trim()) return setError('Please enter your name.');
 
     setBusy(true);
+    // Safety timeout: never leave the button stuck on "Please wait…"
+    const busyTimeout = setTimeout(() => setBusy(false), 20000);
     try {
       if (mode === 'reset') {
         const msg = await resetPassword(form.email.trim());
         setInfo(msg);
       } else if (mode === 'login') {
         await login({ email: form.email.trim(), password: form.password, expectedRole: role });
-        navigate(role === ROLES.CAREGIVER ? '/family' : '/app');
+        navigate(role === ROLES.CAREGIVER ? '/family' : '/app', { replace: true });
       } else {
         await register({ name: form.name.trim(), email: form.email.trim(), password: form.password, role });
-        navigate(role === ROLES.CAREGIVER ? '/family' : '/app');
+        navigate(role === ROLES.CAREGIVER ? '/family' : '/app', { replace: true });
       }
     } catch (err) {
       setError(friendlyError(err));
+      // Registration edge case: the Auth account was created but a later step failed
+      // (e.g. Firestore profile write denied). Tell the patient clearly what happened.
+      if (mode === 'register' && err?.code === 'auth/email-already-in-use') {
+        setInfo('If this is your email, try logging in instead — your account may already exist.');
+      }
     } finally {
+      clearTimeout(busyTimeout);
       setBusy(false);
     }
   };
