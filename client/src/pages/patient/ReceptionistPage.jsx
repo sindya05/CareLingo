@@ -7,13 +7,8 @@ import { useAuth } from '../../context/AuthContext';
 import { useCareLingoTts, useVoiceInput } from '../../hooks/useCareLingoVoice';
 import { sendReceptionistMessage, aiStatus } from '../../services/aiClient';
 
-/** Route targets for navigation intents (existing Phase 2 routes). */
+/** Route targets for NON-actionable intents only (actionable ones run in-chat). */
 const NAV_TARGETS = {
-  check_appointments: '/app/appointments',
-  book_appointment: '/app/book',
-  reschedule_appointment: '/app/appointments',
-  cancel_appointment: '/app/appointments',
-  check_queue: '/app/queue',
   scan_card: '/app/scan',
   family_assistance: '/app/family',
   human_assistance: '/app/help',
@@ -43,6 +38,94 @@ export default function ReceptionistPage() {
   const logRef = useRef(null);
   const historyRef = useRef([]);
   const busyRef = useRef(false);
+  const pendingActionRef = useRef(null);
+  const pendingBookingRef = useRef(null); // 'booking' | 'cancellation' | 'reschedule' | null
+
+  /** Render a structured action card inside the conversation. */
+  const addActionCard = (action) => {
+    if (!action) return;
+    let card = null;
+    if (action.action === 'confirm_booking') {
+      const b = action.booking;
+      card = {
+        kind: b.available ? 'confirm' : 'unavailable',
+        title: b.available ? '📅 Appointment proposal — confirm?' : '📅 Requested time unavailable',
+        rows: [
+          ['Clinic', b.clinic],
+          ['Date', b.date],
+          ['Time', b.time || '—'],
+          ...(b.doctors?.length ? [['Doctor', b.doctors[0].name]] : []),
+        ],
+        alternatives: b.available ? [] : (b.alternatives || []),
+        timeNotOffered: b.timeNotOffered,
+      };
+    } else if (action.action === 'booking_confirmed') {
+      const a = action.appointment;
+      card = {
+        kind: 'confirmed',
+        title: '✅ Appointment booked',
+        rows: [
+          ['Reference', a.reference],
+          ['Clinic', a.clinic],
+          ['Doctor', a.doctor || '—'],
+          ['Date', a.date],
+          ['Time', a.time],
+        ],
+      };
+    } else if (action.action === 'cancel_done') {
+      card = {
+        kind: 'done',
+        title: '🚫 Appointment cancelled',
+        rows: [['Reference', action.appointment.reference], ['Date', action.appointment.date], ['Time', action.appointment.time]],
+      };
+    } else if (action.action === 'reschedule_done') {
+      card = {
+        kind: 'done',
+        title: '📅 Appointment rescheduled',
+        rows: [['Reference', action.appointment.reference], ['New date', action.appointment.date], ['New time', action.appointment.time], ['Doctor', action.appointment.doctor || '—']],
+      };
+    } else if (action.action === 'my_appointments') {
+      card = {
+        kind: 'list',
+        title: '📋 Your upcoming appointments',
+        rows: (action.upcoming || []).slice(0, 4).map((a) => [`${a.date} ${a.time}`, `${a.doctorName || ''} (${a.reference})`]),
+      };
+    } else if (action.action === 'queue_status') {
+      const q = action.queue || {};
+      card = {
+        kind: 'done',
+        title: '🔢 Queue status',
+        rows: [
+          ...(q.myNumber ? [['Your number', `#${q.myNumber}`]] : []),
+          ['Now serving', q.currentServing != null ? `#${q.currentServing}` : '—'],
+          ...(q.patientsAhead != null ? [['Patients ahead', String(q.patientsAhead)]] : []),
+          ...(q.queueOpen === false ? [['Status', 'Queue not open today']] : []),
+        ],
+      };
+    } else if (action.action === 'checked_in') {
+      card = {
+        kind: 'done',
+        title: '✅ Checked in',
+        rows: [['Your queue number', `#${action.queue.number}`], ['Patients ahead', String(action.queue.patientsAhead)]],
+      };
+    } else if (action.action === 'error') {
+      const msgs = {
+        slot_taken: 'That time was just taken. Available alternatives:',
+        past_date: 'That date is in the past.',
+        invalid_date: "I couldn't understand that date.",
+        no_appointment: 'You have no upcoming appointments to modify.',
+        duplicate_appointment: 'You already have an appointment at that time.',
+        forbidden: 'You are not allowed to modify that appointment.',
+      };
+      card = {
+        kind: 'error',
+        title: '⚠️ ' + (msgs[action.code] || 'Action failed'),
+        alternatives: action.alternatives || [],
+        rows: [],
+      };
+    }
+    if (card) addMessage('card', '', card);
+  };
 
   const tts = useCareLingoTts({ language, slow: slowSpeech });
 
@@ -84,14 +167,8 @@ export default function ReceptionistPage() {
     if (NAV_TARGETS[intent]) { navigate(NAV_TARGETS[intent]); return true; }
     if (intent === 'navigate_route' && entities.destination) { navigate('/app/navigator'); return true; }
     if (intent.startsWith('navigate_')) { navigate('/app/navigator'); return true; }
-    if (['book_appointment', 'reschedule_appointment', 'cancel_appointment'].includes(intent)) {
-      setNotice('📋 Appointment actions become fully functional in Phase 5 — nothing has been booked. Opening the booking page for the demo flow.');
-      return false;
-    }
-    if (intent === 'check_queue') {
-      setNotice('🔢 The queue page shows demonstration data — live queue numbers arrive in Phase 5.');
-      return false;
-    }
+    // Actionable intents (booking/cancel/reschedule/queue/check-in) run in-chat via the
+    // dispatcher — no redirect. The action card is rendered by the caller.
     return false;
   };
 
@@ -113,10 +190,32 @@ export default function ReceptionistPage() {
     setState('thinking');
     setNotice('');
     try {
-      const result = await sendReceptionistMessage({ message: msg, language, history: historyRef.current.slice(-10) });
+      const result = await sendReceptionistMessage({
+        message: msg, language,
+        history: historyRef.current.slice(-10),
+        pendingAction: pendingActionRef.current,
+        pendingBooking: pendingBookingRef.current,
+      });
+      // Track the pending action + booking details for the next confirmation turn
+      pendingActionRef.current = result.pendingAction || null;
+      if (result.action?.action === 'confirm_booking') {
+        pendingBookingRef.current = {
+          date: result.action.booking.date,
+          time: result.action.booking.time,
+          doctors: result.action.booking.doctors || [],
+        };
+      } else if (!result.pendingAction) {
+        pendingBookingRef.current = null;
+      }
       addMessage('ai', result.reply);
       historyRef.current.push({ role: 'ai', text: result.reply });
       setLastAiText(result.reply);
+
+      // Render structured action cards inside the conversation
+      if (result.action) {
+        addActionCard(result.action);
+      }
+
       const handled = executeIntent(result);
       if (!handled) speakReply(result.reply);
       else setState('idle');
@@ -305,7 +404,30 @@ export default function ReceptionistPage() {
             <p>Press the microphone or type below. Try: "Saya nak jumpa doktor esok pagi" or "药房在哪里？"</p>
           </div>
         )}
-        {conversation.map((m, i) => (
+        {conversation.map((m, i) => m.role === 'card' ? (
+          <div key={i} className="card" style={{ alignSelf: 'stretch', maxWidth: '95%' }}>
+            <h3 style={{ margin: '0 0 0.5rem' }}>{m.card.title}</h3>
+            {m.card.rows.map((r, j) => (
+              <div key={j} style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', borderBottom: '1px solid var(--line)', padding: '0.3rem 0' }}>
+                <span style={{ color: 'var(--muted)' }}>{r[0]}</span>
+                <span style={{ fontWeight: 600 }}>{r[1]}</span>
+              </div>
+            ))}
+            {(m.card.alternatives || []).length > 0 && (
+              <div style={{ marginTop: '0.6rem' }}>
+                <div style={{ fontWeight: 600, marginBottom: 4 }}>Available alternatives:</div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
+                  {m.card.alternatives.map((a, j) => <span key={j} className="badge">{typeof a === 'string' ? a : (a.date || a)}</span>)}
+                </div>
+              </div>
+            )}
+            {m.card.kind === 'confirm' && (
+              <div style={{ marginTop: '0.8rem', color: 'var(--muted)', fontSize: '0.92rem' }}>
+                Say "yes" to confirm, or tell me what to change.
+              </div>
+            )}
+          </div>
+        ) : (
           <div key={i} className={`bubble ${m.role === 'ai' ? 'ai' : 'user'}`}>{m.text}</div>
         ))}
         {state === 'thinking' && <div className="bubble ai">💭 …</div>}

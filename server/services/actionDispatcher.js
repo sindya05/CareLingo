@@ -1,0 +1,157 @@
+/**
+ * Action dispatcher — executes AI-recognised actions against appointmentTools.
+ * Architecture: ILMU returns a structured intent; this dispatcher validates the
+ * arguments and runs the corresponding server-side tool with the authenticated
+ * patient's uid. The AI never talks to Firestore directly.
+ *
+ * The conversational booking loop works in stages:
+ *   intent book_appointment with date+time → availability check →
+ *   { action: 'confirm_booking', booking } payload → patient says "yes" →
+ *   confirm flag detected → bookAppointment executes → real confirmation returned.
+ */
+const tools = require('./appointmentTools');
+const { DEMO_CLINIC_ID } = tools;
+
+const DEMO_CLINIC_NAME = 'CareLingo Demo Clinic (KL)';
+
+/**
+ * Execute an AI-recognised action.
+ * @param {object} p { uid, patientName, intent, entities, confirm, language }
+ * @returns {object} { action: tool result } | { action: 'needs_confirmation', booking } | null (no tool for this intent)
+ */
+async function dispatch({ uid, patientName, intent, entities, confirm }) {
+  const date = entities?.date;
+  const time = entities?.timePreference === 'morning' ? '10:00'
+    : entities?.timePreference === 'afternoon' ? '14:00'
+    : entities?.time; // raw time string from the model
+
+  switch (intent) {
+    case 'get_clinics':
+      return { action: 'clinic_list', clinics: await tools.getAvailableClinics() };
+
+    case 'get_doctors':
+      return { action: 'doctor_list', doctors: await tools.getAvailableDoctors(DEMO_CLINIC_ID) };
+
+    case 'check_availability':
+    case 'book_appointment': {
+      const availability = await tools.checkAppointmentAvailability({ date, time });
+      if (availability.error === 'invalid_date') {
+        return { action: 'error', code: 'invalid_date' };
+      }
+      if (availability.error === 'past_date') {
+        return { action: 'error', code: 'past_date' };
+      }
+      // Stage 1: proposal — needs explicit patient confirmation before writing
+      return {
+        action: 'confirm_booking',
+        booking: {
+          clinic: DEMO_CLINIC_NAME,
+          date: availability.date,
+          time: availability.requestedTime || null,
+          available: availability.available === true,
+          alternatives: availability.slotTimes || [],
+          doctors: availability.doctors || [],
+          timeNotOffered: Boolean(availability.timeNotOffered),
+        },
+      };
+    }
+
+    case 'confirm_booking_execute': {
+      // Patient said yes — execute the booking now
+      const b = entities?.booking || {};
+      const result = await tools.bookAppointment({
+        uid, patientName, date: b.date, time: b.time,
+        doctorId: b.doctors?.[0]?.id || null,
+      });
+      if (!result.ok) {
+        if (result.error === 'slot_taken') {
+          return { action: 'error', code: 'slot_taken', alternatives: result.alternatives || [] };
+        }
+        return { action: 'error', code: result.error || 'booking_failed' };
+      }
+      const a = result.appointment;
+      return {
+        action: 'booking_confirmed',
+        appointment: {
+          reference: a.reference,
+          clinic: DEMO_CLINIC_NAME,
+          doctor: a.doctorName,
+          department: a.department,
+          date: a.date,
+          time: a.time,
+        },
+      };
+    }
+
+    case 'get_my_appointments': {
+      const mine = await tools.getMyAppointments({ uid });
+      return { action: 'my_appointments', ...mine };
+    }
+
+    case 'cancel_appointment': {
+      const target = await tools.findMyAppointment({ uid, date, time });
+      if (!target) return { action: 'error', code: 'no_appointment' };
+      if (!confirm) {
+        return { action: 'confirm_cancel', appointment: { reference: target.reference, date: target.date, time: target.time, doctor: target.doctorName } };
+      }
+      return await executeCancel(uid, target);
+    }
+
+    case 'cancel_appointment_confirmed': {
+      const target = await tools.findMyAppointment({ uid, date, time });
+      if (!target) return { action: 'error', code: 'no_appointment' };
+      return await executeCancel(uid, target);
+    }
+
+    case 'reschedule_appointment': {
+      const target = await tools.findMyAppointment({ uid });
+      if (!target) return { action: 'error', code: 'no_appointment' };
+      const isoDate = tools.parseDateToISO(date);
+      if (!isoDate || !tools.parseTimeToHHmm(time || '')) {
+        return { action: 'confirm_reschedule_pending', appointment: { reference: target.reference, date: target.date, time: target.time }, missing: ['date', 'time'] };
+      }
+      if (!confirm) {
+        return { action: 'confirm_reschedule', appointment: { reference: target.reference, date: target.date, time: target.time }, newDate: isoDate, newTime: tools.parseTimeToHHmm(time) };
+      }
+      const result = await tools.rescheduleAppointment({ uid, appointmentId: target.id, date: isoDate, time });
+      if (!result.ok) {
+        if (result.error === 'slot_taken') return { action: 'error', code: 'slot_taken', alternatives: result.alternatives || [] };
+        return { action: 'error', code: result.error };
+      }
+      return { action: 'reschedule_done', appointment: { reference: result.appointment.reference, date: result.appointment.date, time: result.appointment.time, doctor: result.appointment.doctorName } };
+    }
+
+    case 'check_appointments': {
+      const mine = await tools.getMyAppointments({ uid });
+      return { action: 'my_appointments', ...mine };
+    }
+
+    case 'check_queue':
+      return { action: 'queue_status', queue: await tools.getQueueStatus({ uid }) };
+
+    case 'check_in': {
+      const q = await tools.getQueueStatus({ uid });
+      if (q.myNumber) return { action: 'queue_status', queue: q };
+      const result = await tools.checkInPatient({ uid, patientName });
+      return { action: 'checked_in', queue: { number: result.number, patientsAhead: result.patientsAhead, alreadyQueued: result.alreadyQueued } };
+    }
+
+    case 'patients_ahead':
+      return { action: 'queue_status', queue: await tools.getPatientsAhead({ uid }) };
+
+    default:
+      return null; // no tool for this intent
+  }
+}
+
+async function executeCancel(uid, target) {
+  try {
+    const result = await tools.cancelAppointment({ uid, appointmentId: target.id });
+    return { action: 'cancel_done', appointment: { reference: target.reference, date: target.date, time: target.time } };
+  } catch (err) {
+    if (err.message === 'forbidden') return { action: 'error', code: 'forbidden' };
+    return { action: 'error', code: err.message };
+  }
+}
+
+module.exports = { dispatch, DEMO_CLINIC_NAME };

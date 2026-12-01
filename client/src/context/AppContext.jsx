@@ -15,8 +15,10 @@ export function AppProvider({ children }) {
   const [conversation, setConversation] = useState([]);
   const [userName, setUserName] = useState('Aunty Mei');
 
-  const addMessage = (role, text) =>
-    setConversation((prev) => [...prev, { role, text, time: new Date().toISOString() }]);
+  const addMessage = (role, text, card = null) =>
+    setConversation((prev) => [...prev, card
+      ? { role, text: '', card, time: new Date().toISOString() }
+      : { role, text, time: new Date().toISOString() }]);
 
   const clearConversation = () => setConversation([]);
 

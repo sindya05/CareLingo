@@ -37,13 +37,14 @@ export async function aiStatus() {
 
 /**
  * Send one receptionist turn. history: [{role:'ai'|'user', text}]
- * Returns { reply, intent, entities, missing, needsClarification }
+ * pendingAction: 'booking'|'cancellation'|'reschedule'|null (awaiting confirmation)
+ * Returns { reply, intent, entities, action, pendingAction }
  */
-export async function sendReceptionistMessage({ message, language, history }) {
+export async function sendReceptionistMessage({ message, language, history, pendingAction = null, pendingBooking = null }) {
   const { res } = await authedFetch('/api/ai/receptionist', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ message, language, history }),
+    body: JSON.stringify({ message, language, history, pendingAction, pendingBooking }),
   });
   return res.json();
 }

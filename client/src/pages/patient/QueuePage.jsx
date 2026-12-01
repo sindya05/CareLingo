@@ -1,59 +1,75 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import DemoBanner from '../../components/DemoBanner';
+import { db, firebaseReady } from '../../firebase/config';
+import { doc, onSnapshot } from 'firebase/firestore';
+import { useAuth } from '../../context/AuthContext';
 
 export default function QueuePage() {
-  const [checkedIn, setCheckedIn] = useState(false);
+  const { user } = useAuth();
+  const [queue, setQueue] = useState(null);
+  const [loading, setLoading] = useState(firebaseReady);
 
-  // Demo queue state — real-time Firestore sync arrives in Phase 5
-  const myNumber = 12;
-  const serving = checkedIn ? 9 : 8;
-  const ahead = myNumber - serving - 1;
-  const totalAheadAtCheckIn = 3;
-  const estWait = ahead * 7;
+  useEffect(() => {
+    if (!firebaseReady || !user?.uid) { setLoading(false); return; }
+    const today = new Date().toISOString().slice(0, 10);
+    const qRef = doc(db, 'queues', `demo-clinic-kl_${today}`);
+    const unsub = onSnapshot(qRef, (snap) => {
+      setQueue(snap.exists() ? snap.data() : null);
+      setLoading(false);
+    }, () => setLoading(false));
+    return unsub;
+  }, [user?.uid]);
+
+  const myEntry = queue?.entries?.find((e) => e.patientUid === user?.uid && !e.served && !e.cancelled);
+  const ahead = myEntry ? Math.max(0, myEntry.number - (queue.currentServing || 0)) : null;
 
   return (
     <div className="page" style={{ maxWidth: 560 }}>
       <div className="page-title"><span style={{ fontSize: '1.8rem' }}>🔢</span><h1>Digital Queue</h1></div>
-      <DemoBanner>
-        Static demonstration queue — real-time updates sync with the clinic portal in Phase 5.
-      </DemoBanner>
-
-      <div className="queue-hero">
-        <div style={{ fontSize: '1.05rem', opacity: 0.9 }}>Your number at CareLingo Demo Clinic (KL)</div>
-        <div className="q-num">{myNumber}</div>
-        <div className="q-sub">Now serving: <strong>{serving}</strong></div>
-      </div>
-
-      <div className="grid grid-3" style={{ margin: '1.3rem 0' }}>
-        <div className="stat"><div className="num">{Math.max(ahead, 0)}</div><div className="label">Patients ahead</div></div>
-        <div className="stat blue"><div className="num">{ahead > 0 ? `~${estWait}m` : 'Now'}</div><div className="label">Estimated wait</div></div>
-        <div className="stat"><div className="num">#12</div><div className="label">Consultation Room B</div></div>
-      </div>
-
-      <div className="card" style={{ marginBottom: '1.3rem' }}>
-        <p style={{ fontWeight: 700 }}>Queue progress</p>
-        <div className="progress-track" aria-label="Queue progress">
-          <div
-            className="progress-fill"
-            style={{ width: `${Math.min(100, Math.round(((totalAheadAtCheckIn - Math.max(ahead, 0)) / totalAheadAtCheckIn) * 100))}%` }}
-          />
+      {firebaseReady ? (
+        <div className="notice" style={{ marginBottom: '1.2rem' }}>
+          🗄️ Live queue for CareLingo Demo Clinic (fictional). Check in by asking the AI receptionist — "check me in".
         </div>
-        <p style={{ color: 'var(--muted)', fontSize: '0.95rem', marginTop: 8 }}>
-          {ahead > 0 ? `${ahead} patient${ahead > 1 ? 's' : ''} before your turn` : "It's almost your turn — please head to Room B!"}
-        </p>
-      </div>
-
-      {!checkedIn ? (
-        <button className="btn btn-primary btn-lg" style={{ width: '100%' }} onClick={() => setCheckedIn(true)}>
-          ✅ Check in for my appointment
-        </button>
       ) : (
-        <div style={{ display: 'grid', gap: '0.8rem' }}>
-          <div className="notice">🔔 Voice announcements will call your number when it is near (Phase 5).</div>
-          <div style={{ display: 'flex', gap: '0.8rem' }}>
-            <button className="btn btn-secondary" onClick={() => alert('Demo: the receptionist will repeat the queue status aloud in the full build.')}>🔊 Announce queue</button>
-            <button className="btn btn-danger" onClick={() => setCheckedIn(false)}>Cancel check-in</button>
+        <DemoBanner>Firebase not configured — live queue needs sign-in. Static demo data shown below.</DemoBanner>
+      )}
+
+      {loading && <div className="card empty-state">⏳ Loading…</div>}
+
+      {!loading && !firebaseReady && (
+        <>
+          <div className="queue-hero">
+            <div style={{ fontSize: '1.05rem', opacity: 0.9 }}>Your number at CareLingo Demo Clinic (KL)</div>
+            <div className="q-num">12</div>
+            <div className="q-sub">Now serving: <strong>8</strong></div>
           </div>
+          <div className="grid grid-3" style={{ margin: '1.3rem 0' }}>
+            <div className="stat"><div className="num">3</div><div className="label">Patients ahead</div></div>
+            <div className="stat blue"><div className="num">~21m</div><div className="label">Estimated wait</div></div>
+            <div className="stat"><div className="num">#12</div><div className="label">Consultation Room B</div></div>
+          </div>
+        </>
+      )}
+
+      {!loading && firebaseReady && (!queue || !queue.entries?.length) && (
+        <div className="card empty-state">
+          <div className="big">🔢</div>
+          <p>The queue hasn't opened yet today, or you haven't checked in. Ask the AI receptionist: "Check me in for my appointment".</p>
+        </div>
+      )}
+
+      {!loading && firebaseReady && queue && (
+        <div className="queue-hero">
+          <div style={{ fontSize: '1.05rem', opacity: 0.9 }}>CareLingo Demo Clinic (KL) — today</div>
+          {myEntry ? (
+            <>
+              <div className="q-num">#{myEntry.number}</div>
+              <div className="q-sub">Now serving: <strong>#{queue.currentServing}</strong></div>
+              <div className="q-sub">{ahead > 0 ? `${ahead} patient${ahead > 1 ? 's' : ''} ahead of you` : "It's your turn — please proceed!"}</div>
+            </>
+          ) : (
+            <div className="q-sub">You are not checked in yet — ask the receptionist to check you in.</div>
+          )}
         </div>
       )}
     </div>

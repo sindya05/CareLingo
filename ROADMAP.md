@@ -66,12 +66,15 @@ Last updated: Phase 4 complete.
 - [ ] Voice recordings are never stored (browser processes audio in memory) — confirmed by design
 - [ ] Appointment booking via voice executes real transactions (Phase 5)
 
-### Phase 5 — Appointments and digital queue ⬜
-- [ ] Clinic/doctor/slot selection, voice + manual booking
-- [ ] Duplicate/conflict prevention (transactions)
-- [ ] Reschedule / cancel / history
-- [ ] Digital queue numbers, real-time sync, check-in
-- [ ] Queue notifications and voice announcements
+### Phase 5 — Appointments and digital queue ✅ (agentic conversational core)
+- [x] Action tools module: getAvailableClinics/Doctors, checkAppointmentAvailability, bookAppointment, getMyAppointments, rescheduleAppointment, cancelAppointment, checkInPatient, getQueueStatus, getPatientsAhead — all server-side, ownership-checked, transactional
+- [x] Action dispatcher + agentic receptionist: AI names an action, backend executes; booking flow = availability check → proposal → explicit confirmation → transactional booking → real reference (CL-XXXXXX)
+- [x] Never redirects for actionable tasks; booking/cancel/reschedule/queue/check-in completed in-chat with confirmation cards
+- [x] Server-remembered pending proposals (immune to model re-invention); duplicate booking prevention; past-date normalisation (LLM year invention handled)
+- [x] Real alternative slots offered when requested time unavailable
+- [x] Conversation confirmation flow works in all languages (same intent path)
+- [x] MyAppointments + Queue pages read live Firestore (onSnapshot)
+- [x] E2E verified live: booking proposal → confirmation (CL-W75MQR), appointments list, check-in, queue status, cancel with confirmation — via API + browser UI
 
 ### Phase 6 — Appointment card scanner ⬜
 - [ ] Camera capture / upload

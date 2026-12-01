@@ -1,0 +1,333 @@
+/**
+ * CareLingo action tools — validated backend functions the AI receptionist can invoke.
+ *
+ * SECURITY MODEL:
+ *  - Every function takes an authenticated uid (from a verified Firebase ID token).
+ *  - Ownership is enforced: patients can only see/modify their own appointments.
+ *  - All writes use Firestore transactions with duplicate-action prevention.
+ *  - The AI model never touches Firestore directly — it only names an action; the
+ *    dispatcher validates arguments and executes the tool server-side.
+ * All clinic data is clearly-labelled FICTIONAL demo data.
+ */
+const { getFirestore } = require('../firebaseAdmin');
+const { FieldValue } = require('firebase-admin/firestore');
+
+const DEMO_CLINIC_ID = 'demo-clinic-kl';
+const SLOT_TIMES = ['09:00', '09:30', '10:00', '10:30', '11:00', '11:30', '14:00', '14:30', '15:00', '15:30', '16:00', '16:30', '17:00', '17:30', '18:00'];
+
+function db() { return getFirestore(); }
+
+/** Parse "6 PM", "18:00", "6.30 pm" → HH:mm 24h. Returns null if unparseable. */
+function parseTimeToHHmm(raw) {
+  if (!raw) return null;
+  const t = String(raw).trim().toLowerCase();
+  let m = t.match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)/);
+  if (m) {
+    let h = parseInt(m[1], 10) % 12;
+    if (/p/.test(m[3])) h += 12;
+    return `${String(h).padStart(2, '0')}:${m[2] || '00'}`;
+  }
+  m = t.match(/^(\d{1,2}):(\d{2})$/);
+  if (m) return `${String(Math.min(23, +m[1])).padStart(2, '0')}:${m[2]}`;
+  return null;
+}
+
+/** Parse a natural date ("december 12", "2026-12-12", "tomorrow", "next monday") → YYYY-MM-DD. */
+function parseDateToISO(raw) {
+  if (!raw) return null;
+  const t = String(raw).trim().toLowerCase();
+  const today = new Date();
+  if (t === 'today' || t === 'hari ini' || t === 'இன்று' || t === '今天') return iso(today);
+  if (t === 'tomorrow' || t === 'esok' || t === 'நாளை' || t === '明天') { const d = new Date(today); d.setDate(d.getDate() + 1); return iso(d); }
+  let m = t.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (m) {
+    // LLMs sometimes invent a past year ("2024-12-12" for "December 12") — roll it forward
+    const [y, mo, d] = [parseInt(m[1], 10), parseInt(m[2], 10) - 1, parseInt(m[3], 10)];
+    let year = y;
+    const cand = new Date(year, mo, d);
+    if (cand < new Date(today.getFullYear(), today.getMonth(), today.getDate())) {
+      year = today.getFullYear();
+      cand.setFullYear(year);
+      if (cand < new Date(today.getFullYear(), today.getMonth(), today.getDate())) year += 1;
+    }
+    return iso(new Date(year, mo, d));
+  }
+  m = t.match(/(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s*(\d{1,2})/);
+  if (m) {
+    const months = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
+    const month = months[m[1]];
+    const day = parseInt(m[2], 10);
+    let year = today.getFullYear();
+    if (month < today.getMonth() || (month === today.getMonth() && day < today.getDate())) year += 1;
+    return iso(new Date(year, month, day));
+  }
+  return null;
+}
+
+function iso(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function dayKey(isoDate) {
+  return ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][new Date(isoDate + 'T00:00:00').getDay()];
+}
+
+function addDays(isoDate, n) {
+  const d = new Date(isoDate + 'T00:00:00');
+  d.setDate(d.getDate() + n);
+  return iso(d);
+}
+
+// ---------------- Read tools ----------------
+
+async function getAvailableClinics() {
+  const snap = await db().collection('clinics').get();
+  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+}
+
+async function getAvailableDoctors(clinicId = DEMO_CLINIC_ID) {
+  const snap = await db().collection('doctors').where('clinicId', '==', clinicId).get();
+  return snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((d) => d.active !== false);
+}
+
+/**
+ * Check availability for date+time. Returns { available, slotTimes, alternatives[] }.
+ * Slots are derived from the doctors' schedules for that weekday; an occupied slot
+ * (existing confirmed appointment for the same doctor+date+time) is excluded.
+ */
+async function checkAppointmentAvailability({ date, time, doctorId = null }) {
+  const isoDate = parseDateToISO(date);
+  if (!isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) {
+    return { error: 'invalid_date' };
+  }
+  if (isoDate < iso(new Date())) return { error: 'past_date' };
+
+  const doctors = await getAvailableDoctors();
+  const working = doctors.filter((d) => !doctorId || d.id === doctorId)
+    .filter((d) => (d.workingDays || []).includes(dayKey(isoDate)));
+  if (working.length === 0) {
+    // Offer next 3 days where doctors work
+    const alts = [];
+    for (let i = 1; i <= 7 && alts.length < 3; i++) {
+      const d2 = addDays(isoDate, i);
+      if (doctors.some((d) => (d.workingDays || []).includes(dayKey(d2)))) alts.push({ date: d2, times: SLOT_TIMES.slice(0, 4) });
+    }
+    return { available: false, reason: 'clinic_closed', date: isoDate, alternatives: alts };
+  }
+
+  // Booked slots for that date
+  const apptSnap = await db().collection('appointments')
+    .where('clinicId', '==', DEMO_CLINIC_ID)
+    .where('date', '==', isoDate)
+    .where('status', '==', 'confirmed')
+    .get();
+  const booked = new Set(apptSnap.docs.map((d) => `${d.data().doctorId}_${d.data().time}`));
+
+  let free;
+  const requested = time ? parseTimeToHHmm(time) : null;
+  if (requested && SLOT_TIMES.includes(requested)) {
+    free = working.some((d) => !booked.has(`${d.id}_${requested}`));
+  } else {
+    free = null; // time not specified or not a valid slot
+  }
+  const alternatives = requested && !free
+    ? SLOT_TIMES.filter((t) => t > requested && working.some((d) => !booked.has(`${d.id}_${t}`))).slice(0, 3)
+    : SLOT_TIMES.filter((t) => working.some((d) => !booked.has(`${d.id}_${t}`))).slice(0, 5);
+
+  return {
+    date: isoDate,
+    requestedTime: requested,
+    available: free === true,
+    timeNotOffered: requested && !SLOT_TIMES.includes(requested),
+    slotTimes: alternatives,
+    doctors: working.map((d) => ({ id: d.id, name: d.name, department: d.department })),
+  };
+}
+
+// ---------------- Write tools (transactional) ----------------
+
+/**
+ * Book an appointment. Transaction checks the slot is still free before writing,
+ * preventing double-booking under concurrency. Returns the confirmation or an error.
+ */
+async function bookAppointment({ uid, patientName, date, time, doctorId, notes = null }) {
+  const isoDate = parseDateToISO(date);
+  const hhmm = parseTimeToHHmm(time);
+  if (!isoDate || !hhmm) return { ok: false, error: 'invalid_date_time' };
+  if (isoDate < iso(new Date())) return { ok: false, error: 'past_date' };
+
+  const availability = await checkAppointmentAvailability({ date: isoDate, time: hhmm, doctorId });
+  if (availability.error) return { ok: false, error: availability.error };
+  if (!availability.available) return { ok: false, error: 'slot_taken', alternatives: availability.slotTimes };
+
+  const doctor = availability.doctors[0] || (await getAvailableDoctors()).find((d) => d.id === doctorId);
+  const ref = db().collection('appointments').doc();
+
+  // Duplicate prevention: one confirmed appointment per patient per date+time
+  const dup = await db().collection('appointments')
+    .where('patientUid', '==', uid)
+    .where('date', '==', isoDate)
+    .where('time', '==', hhmm)
+    .where('status', '==', 'confirmed')
+    .get();
+  if (!dup.empty) return { ok: false, error: 'duplicate_appointment' };
+
+  await db().runTransaction(async (tx) => {
+    // Re-check the slot inside the transaction
+    const slotQuery = await tx.get(db().collection('appointments')
+      .where('clinicId', '==', DEMO_CLINIC_ID)
+      .where('date', '==', isoDate)
+      .where('time', '==', hhmm)
+      .where('status', '==', 'confirmed'));
+    if (!slotQuery.empty) throw new Error('slot_taken');
+    tx.set(ref, {
+      patientUid: uid,
+      patientName: patientName || null,
+      clinicId: DEMO_CLINIC_ID,
+      doctorId: doctor ? doctor.id : doctorId,
+      doctorName: doctor ? doctor.name : null,
+      department: doctor ? doctor.department : null,
+      date: isoDate,
+      time: hhmm,
+      status: 'confirmed',
+      source: 'ai_receptionist',
+      reference: makeReference(),
+      createdAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+  });
+
+  const saved = (await ref.get()).data();
+  return { ok: true, appointment: { id: ref.id, ...saved } };
+}
+
+function makeReference() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let s = '';
+  for (let i = 0; i < 6; i++) s += chars[Math.floor(Math.random() * chars.length)];
+  return 'CL-' + s;
+}
+
+async function getMyAppointments({ uid, includeCancelled = false }) {
+  const snap = await db().collection('appointments')
+    .where('patientUid', '==', uid)
+    .get();
+  const rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const today = iso(new Date());
+  return {
+    upcoming: rows.filter((a) => a.status === 'confirmed' && a.date >= today).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time)),
+    past: rows.filter((a) => a.status !== 'confirmed' || a.date < today).sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time)),
+  };
+}
+
+async function findMyAppointment({ uid, date = null, time = null }) {
+  const { upcoming } = await getMyAppointments({ uid });
+  if (upcoming.length === 0) return null;
+  if (date && time) {
+    const isoDate = parseDateToISO(date);
+    const hhmm = parseTimeToHHmm(time);
+    return upcoming.find((a) => a.date === isoDate && a.time === hhmm) || upcoming[0];
+  }
+  if (date) {
+    const isoDate = parseDateToISO(date);
+    return upcoming.find((a) => a.date === isoDate) || upcoming[0];
+  }
+  return upcoming[0];
+}
+
+async function cancelAppointment({ uid, appointmentId }) {
+  const ref = db().collection('appointments').doc(appointmentId);
+  await db().runTransaction(async (tx) => {
+    const doc = await tx.get(ref);
+    if (!doc.exists) throw new Error('not_found');
+    if (doc.data().patientUid !== uid) throw new Error('forbidden'); // ownership check
+    if (doc.data().status !== 'confirmed') throw new Error('not_confirmable');
+    tx.update(ref, { status: 'cancelled', updatedAt: FieldValue.serverTimestamp() });
+  });
+  return { ok: true, id: appointmentId };
+}
+
+async function rescheduleAppointment({ uid, appointmentId, date, time }) {
+  const isoDate = parseDateToISO(date);
+  const hhmm = parseTimeToHHmm(time);
+  if (!isoDate || !hhmm) return { ok: false, error: 'invalid_date_time' };
+  const ref = db().collection('appointments').doc(appointmentId);
+  const current = (await ref.get()).data();
+  if (!current || current.patientUid !== uid) return { ok: false, error: 'forbidden' };
+  if (current.status !== 'confirmed') return { ok: false, error: 'not_confirmable' };
+
+  const availability = await checkAppointmentAvailability({ date: isoDate, time: hhmm, doctorId: current.doctorId });
+  if (availability.error) return { ok: false, error: availability.error };
+  if (!availability.available) return { ok: false, error: 'slot_taken', alternatives: availability.slotTimes };
+
+  await db().runTransaction(async (tx) => {
+    const slotQuery = await tx.get(db().collection('appointments')
+      .where('clinicId', '==', DEMO_CLINIC_ID)
+      .where('date', '==', isoDate)
+      .where('time', '==', hhmm)
+      .where('status', '==', 'confirmed'));
+    const clash = slotQuery.docs.some((d) => d.id !== appointmentId);
+    if (clash) throw new Error('slot_taken');
+    tx.update(ref, {
+      date: isoDate, time: hhmm, previousDate: current.date, previousTime: current.time,
+      status: 'confirmed', rescheduled: true, updatedAt: FieldValue.serverTimestamp(),
+    });
+  });
+  const saved = (await ref.get()).data();
+  return { ok: true, appointment: { id: ref.id, ...saved } };
+}
+
+// ---------------- Queue tools ----------------
+
+function queueDocId() { return `${DEMO_CLINIC_ID}_${iso(new Date())}`; }
+
+async function getQueueStatus({ uid }) {
+  const q = await db().doc(`queues/${queueDocId()}`).get();
+  if (!q.exists) return { queueOpen: false, message: 'no_queue_today' };
+  const data = q.data();
+  const mine = (data.entries || []).find((e) => e.patientUid === uid && !e.served && !e.cancelled);
+  return {
+    queueOpen: true,
+    currentServing: data.currentServing,
+    lastNumber: data.lastNumber,
+    myNumber: mine ? mine.number : null,
+    patientsAhead: mine ? Math.max(0, mine.number - data.currentServing) : null,
+  };
+}
+
+async function checkInPatient({ uid, patientName, appointmentId = null }) {
+  const qRef = db().doc(`queues/${queueDocId()}`);
+  const result = await db().runTransaction(async (tx) => {
+    const q = await tx.get(qRef);
+    let data;
+    if (!q.exists) {
+      data = { clinicId: DEMO_CLINIC_ID, date: iso(new Date()), currentServing: 0, lastNumber: 0, entries: [], createdAt: FieldValue.serverTimestamp() };
+      tx.set(qRef, data);
+    } else {
+      data = q.data();
+    }
+    const entries = data.entries || [];
+    if (entries.some((e) => e.patientUid === uid && !e.served && !e.cancelled)) {
+      const existing = entries.find((e) => e.patientUid === uid && !e.served && !e.cancelled);
+      return { ok: true, alreadyQueued: true, number: existing.number, patientsAhead: Math.max(0, existing.number - data.currentServing) };
+    }
+    const number = (data.lastNumber || 0) + 1;
+    const entry = { patientUid: uid, patientName: patientName || null, number, appointmentId, checkedInAt: new Date().toISOString(), served: false, cancelled: false };
+    tx.update(qRef, { lastNumber: number, entries: [...entries, entry], updatedAt: FieldValue.serverTimestamp() });
+    return { ok: true, alreadyQueued: false, number, patientsAhead: Math.max(0, number - data.currentServing) };
+  });
+  return result;
+}
+
+async function getPatientsAhead({ uid }) {
+  const status = await getQueueStatus({ uid });
+  return status;
+}
+
+module.exports = {
+  parseTimeToHHmm, parseDateToISO,
+  getAvailableClinics, getAvailableDoctors, checkAppointmentAvailability,
+  bookAppointment, getMyAppointments, findMyAppointment, cancelAppointment, rescheduleAppointment,
+  getQueueStatus, checkInPatient, getPatientsAhead,
+  DEMO_CLINIC_ID, SLOT_TIMES,
+};

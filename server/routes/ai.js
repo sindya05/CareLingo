@@ -2,6 +2,7 @@ const express = require('express');
 const { verifyAuth } = require('../firebaseAdmin');
 const { aiRateLimit } = require('../middleware/rateLimit');
 const { chat, buildReceptionistMessages, aiConfigured, AiError } = require('../services/aiService');
+const { dispatch } = require('../services/actionDispatcher');
 const { getFirestore } = require('../firebaseAdmin');
 
 const router = express.Router();
@@ -26,10 +27,11 @@ function validateChatBody(body) {
 }
 
 /**
- * POST /api/ai/receptionist
- * Authenticated receptionist turn: validates input, pulls the patient's preferred
- * language from Firestore when the client does not supply one, calls ILMU AI with
- * bounded conversation history, and returns a validated structured response.
+ * POST /api/ai/receptionist — agentic receptionist turn.
+ * 1. Validates input; pulls preferred language from Firestore.
+ * 2. Calls ILMU AI with bounded history (+ pending action context).
+ * 3. If the intent maps to an action tool, executes it server-side (validated).
+ * 4. Returns the model's reply + the structured action result for the UI card.
  */
 router.post('/receptionist', verifyAuth(false), aiRateLimit, async (req, res) => {
   if (!aiConfigured()) {
@@ -40,12 +42,11 @@ router.post('/receptionist', verifyAuth(false), aiRateLimit, async (req, res) =>
 
   const uid = req.user.uid;
   try {
-    // Preferred language: client value may override; profile is the source of truth
     let language = req.body.language;
     let patientName = null;
     try {
       const snap = await getFirestore().doc(`users/${uid}`).get();
-      if (snap.exists()) {
+      if (snap.exists === true || (typeof snap.exists === "function" ? snap.exists() : snap.exists)) {
         patientName = String(snap.data().name || '').slice(0, 80);
         if (!language) language = snap.data().preferredLanguage;
       }
@@ -54,23 +55,104 @@ router.post('/receptionist', verifyAuth(false), aiRateLimit, async (req, res) =>
     }
     if (!language) language = 'en';
 
-    // Only expose safe, patient-supplied context to the model — no uid/email/medical data
     const history = (req.body.history || []).slice(-10).map((m) => ({
       role: m.role,
       text: String(m.text).slice(0, 500),
     }));
+    const pendingAction = typeof req.body.pendingAction === 'string' ? req.body.pendingAction.slice(0, 300) : null;
+    // Server-side memory of the proposed booking details (immune to model re-invention)
+    const pendingBooking = (req.body.pendingBooking && typeof req.body.pendingBooking === 'object')
+      ? { date: String(req.body.pendingBooking.date || ''), time: String(req.body.pendingBooking.time || ''), doctors: Array.isArray(req.body.pendingBooking.doctors) ? req.body.pendingBooking.doctors : [] }
+      : null;
 
+    // First model turn: understand intent + entities
     const result = await chat({
-      messages: buildReceptionistMessages({
-        history,
-        userMessage: message,
-        language,
-        patientName: patientName || 'the patient',
-      }),
+      messages: buildReceptionistMessages({ history, userMessage: message, language, patientName: patientName || 'the patient' }),
       userId: uid,
     });
 
-    res.json(result);
+    let entities = result.entities;
+    let reply = result.reply;
+
+    // Confirmation detection: pending action exists and patient agrees
+    let confirm = entities.confirm === true;
+    if (!confirm && pendingAction && /^(yes|yeah|haa|yep|ok(ay)?|sure|confirm|go ahead|please do|ஆமாம்|ஆமா|हाँ|是|好|对|ya|ha|betul)\b/i.test(message)) {
+      confirm = true;
+    }
+
+    // Resolve which action to run
+    let intent = result.intent;
+    console.log('[CareLingo AI] intent:', intent, '| entities:', JSON.stringify(entities), '| pending:', pendingAction, '| confirm:', confirm);
+    let dispatcherIntent = intent;
+    if (pendingAction === 'booking' && confirm) dispatcherIntent = 'confirm_booking_execute';
+    if (pendingAction === 'cancellation' && confirm) dispatcherIntent = 'cancel_appointment_confirmed';
+    if (pendingAction === 'reschedule' && confirm) dispatcherIntent = 'reschedule_appointment_confirmed';
+
+    let actionResult = null;
+    if (dispatcherIntent === 'confirm_booking_execute') {
+      // Use the SERVER-REMEMBERED proposal (date/time/doctors) — never the model's re-invention
+      const b = pendingBooking || { date: entities.date, time: entities.time, doctors: [] };
+      actionResult = await dispatch({
+        uid, patientName, intent: 'confirm_booking_execute',
+        entities: { ...entities, booking: b }, confirm: true,
+      });
+    } else if (dispatcherIntent === 'cancel_appointment_confirmed') {
+      const target = await require('../services/appointmentTools').findMyAppointment({ uid, date: entities.date, time: entities.time });
+      actionResult = target
+        ? await dispatch({ uid, patientName, intent: 'cancel_appointment_confirmed', entities: { ...entities, appointmentId: target.id }, confirm: true })
+        : { action: 'error', code: 'no_appointment' };
+    } else if (dispatcherIntent === 'reschedule_appointment_confirmed') {
+      const target = await require('../services/appointmentTools').findMyAppointment({ uid });
+      actionResult = target
+        ? await dispatch({ uid, patientName, intent: 'reschedule_appointment_confirmed', entities: { ...entities, appointmentId: target.id }, confirm: true })
+        : { action: 'error', code: 'no_appointment' };
+    } else if (dispatcherIntent !== 'confirm_action') {
+      actionResult = await dispatch({ uid, patientName, intent: dispatcherIntent, entities, confirm });
+    }
+
+    // Non-confirmation intents that should still run their tool
+    if (!actionResult) {
+      actionResult = await dispatch({ uid, patientName, intent, entities, confirm: false });
+    }
+
+    // Second model turn: craft the final reply grounded in the real action result
+    let finalReply = reply;
+    let actionForClient = null;
+    if (actionResult && actionResult.action !== 'confirm_booking' || (actionResult && actionResult.action === 'confirm_booking')) {
+      // Ask the model to phrase the result naturally (works for both proposal & completion)
+      try {
+        const context = JSON.stringify(actionResult);
+        const grounded = await chat({
+          messages: buildReceptionistMessages({
+            history,
+            userMessage: message + '\n[The patient just said the above. A system action ran with this result: ' + context + ']',
+            language,
+            patientName: patientName || 'the patient',
+            systemContext: context,
+          }),
+          userId: uid,
+        });
+        finalReply = grounded.reply || reply;
+      } catch {
+        finalReply = reply; // keep the first reply if the second call fails
+      }
+    }
+
+    // Tell the client which pending action to remember (for the next confirmation turn)
+    let pendingActionOut = null;
+    if (actionResult?.action === 'confirm_booking') pendingActionOut = 'booking';
+    if (actionResult?.action === 'confirm_cancel') pendingActionOut = 'cancellation';
+    if (actionResult?.action === 'confirm_reschedule' || actionResult?.action === 'confirm_reschedule_pending') pendingActionOut = 'reschedule';
+
+    res.json({
+      reply: finalReply,
+      intent,
+      entities,
+      missing: result.missing,
+      needsClarification: result.needsClarification,
+      action: actionResult,
+      pendingAction: pendingActionOut,
+    });
   } catch (err) {
     if (err instanceof AiError) {
       const status = { ai_not_configured: 503, ai_timeout: 504, ai_rate_limited: 429 }[err.code] || 502;

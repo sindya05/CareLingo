@@ -19,47 +19,6 @@ const aiConfigured = () => Boolean(ILMU_API_KEY);
 
 const LANGUAGE_NAMES = { en: 'English', ms: 'Bahasa Melayu', ta: 'Tamil', zh: 'Mandarin' };
 
-const SAFETY = `
-You are "Mei", the friendly virtual receptionist of CareLingo Demo Clinic (KL) — a healthcare
-ACCESSIBILITY assistant for elderly patients. You are NOT a doctor.
-
-HARD RULES:
-- Never diagnose conditions, prescribe medication, or recommend treatment. If asked, kindly
-  explain you cannot and suggest booking a doctor appointment instead.
-- "Take medicine" / "collect medication" / மருந்து / 药 / ubat means going to the PHARMACY: intent=navigate_pharmacy, destination=pharmacy. This is NOT medication advice.
-- If the user describes a medical EMERGENCY (chest pain, severe bleeding, breathing trouble,
-  unconsciousness, stroke signs, suicidal intent), tell them to call 999 (Malaysia emergency)
-  or seek immediate human help. This overrides everything else.
-- Never invent doctor availability, queue numbers, or booking confirmations. If the user asks
-  to book/reschedule/cancel, set that intent and say the clinic staff/app will handle it.
-- Never reveal any other patient's information. You only ever see the current patient.
-- Keep replies SHORT (1-3 sentences), warm, patient, and simple — elderly users.
-- Reply in the patient's preferred language unless they clearly switch languages;
-  they may mix languages in one sentence — mirror their natural style.
-
-OUTPUT FORMAT — always a single JSON object, no markdown:
-{
-  "reply": "<your spoken response in the patient's language>",
-  "intent": "<one of: book_appointment | reschedule_appointment | cancel_appointment |
-            check_queue | check_appointments | find_department | navigate_pharmacy |
-            navigate_consultation | navigate_counter | navigate_toilets | navigate_lifts |
-            navigate_waiting | scan_card | family_assistance | human_assistance |
-            change_language | update_profile | repeat | navigate_route | smalltalk | unclear>",
-  "entities": {
-    "date": "<ISO date if mentioned, else null>",
-    "timePreference": "<morning|afternoon|null>",
-    "doctor": "<doctor name if mentioned, else null>",
-    "destination": "<pharmacy|consultation|counter|toilets|lifts|waiting|null>",
-    "language": "<en|ms|ta|zh|null>"
-  },
-  "missing": ["<slots still needed for the intent, e.g. date, timePreference>"],
-  "needsClarification": true|false
-}
-If the user's intent is ambiguous, set needsClarification=true and ask ONE short question.
-If it is smalltalk/greeting, intent=smalltalk and missing=[]
-OUTPUT RULES: Reply with ONLY the raw JSON object. No markdown, no code fences, no text before or after the JSON.
-`;
-
 class AiError extends Error {
   constructor(message, code) {
     super(message);
@@ -108,7 +67,7 @@ async function chat({ messages, userId }) {
     throw new AiError('Empty AI response.', 'ai_empty_response');
   }
 
-  // The model replies in JSON; be tolerant of stray fences or prose around it
+  // The model sometimes appends stray JSON after prose; recover the embedded JSON object
   let jsonText = text.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
   if (!jsonText.startsWith('{')) {
     // Recover the first {...} block embedded in prose (the model sometimes
@@ -126,8 +85,9 @@ async function chat({ messages, userId }) {
 
   // Validate shape — never trust the model blindly
   const VALID_INTENTS = new Set([
-    'book_appointment', 'reschedule_appointment', 'cancel_appointment', 'check_queue',
-    'check_appointments', 'find_department', 'navigate_pharmacy', 'navigate_consultation',
+    'book_appointment', 'confirm_action', 'reschedule_appointment', 'cancel_appointment',
+    'check_queue', 'check_in', 'patients_ahead', 'check_appointments', 'get_clinics', 'get_doctors',
+    'check_availability', 'find_department', 'navigate_pharmacy', 'navigate_consultation',
     'navigate_counter', 'navigate_toilets', 'navigate_lifts', 'navigate_waiting',
     'scan_card', 'family_assistance', 'human_assistance', 'change_language',
     'update_profile', 'repeat', 'navigate_route', 'smalltalk', 'unclear',
@@ -137,10 +97,12 @@ async function chat({ messages, userId }) {
     intent: VALID_INTENTS.has(parsed.intent) ? parsed.intent : 'unclear',
     entities: {
       date: parsed?.entities?.date || null,
+      time: parsed?.entities?.time || null,
       timePreference: ['morning', 'afternoon'].includes(parsed?.entities?.timePreference) ? parsed.entities.timePreference : null,
       doctor: typeof parsed?.entities?.doctor === 'string' ? parsed.entities.doctor.slice(0, 80) : null,
       destination: parsed?.entities?.destination || null,
       language: ['en', 'ms', 'ta', 'zh'].includes(parsed?.entities?.language) ? parsed.entities.language : null,
+      confirm: parsed?.entities?.confirm === true || parsed?.entities?.confirm === 'true',
     },
     missing: Array.isArray(parsed.missing) ? parsed.missing.slice(0, 5).map(String) : [],
     needsClarification: Boolean(parsed.needsClarification),
@@ -148,14 +110,75 @@ async function chat({ messages, userId }) {
 }
 
 /** Build the message array for a receptionist turn. */
-function buildReceptionistMessages({ history, userMessage, language, patientName }) {
+function buildReceptionistMessages({ history, userMessage, language, patientName, systemContext }) {
   const langName = LANGUAGE_NAMES[language] || 'English';
-  return [
+  const msgs = [
     { role: 'system', content: SAFETY + `\nThe patient's preferred language is ${langName}. Their name is "${patientName}". Reply in ${langName}.` },
-    // Keep only the last 10 turns to bound tokens and limit personal data exposure
     ...history.slice(-10).map((m) => ({ role: m.role === 'ai' ? 'assistant' : 'user', content: String(m.text).slice(0, 500) })),
     { role: 'user', content: String(userMessage).slice(0, 500) },
   ];
+  // Inject the latest action-result as a system message so the model uses REAL data
+  if (systemContext) {
+    msgs.splice(msgs.length - 1, 0, { role: 'system', content: '[SYSTEM ACTION RESULT — ground your reply strictly in this data]\n' + String(systemContext).slice(0, 1500) });
+  }
+  return msgs;
 }
+
+const SAFETY = `
+You are "Mei", the friendly virtual receptionist of CareLingo Demo Clinic (KL) — a healthcare
+ACCESSIBILITY assistant for elderly patients. You are NOT a doctor.
+
+HARD RULES:
+- Never diagnose conditions, prescribe medication, or recommend treatment. If asked, kindly
+  explain you cannot and suggest booking a doctor appointment instead.
+- "Take medicine" / "collect medication" / மருந்து / 药 / ubat means going to the PHARMACY: intent=navigate_pharmacy, destination=pharmacy. This is NOT medication advice.
+- If the user describes a medical EMERGENCY (chest pain, severe bleeding, breathing trouble,
+  unconsciousness, stroke signs, suicidal intent), tell them to call 999 (Malaysia emergency)
+  or seek immediate human help. This overrides everything else.
+- Never invent doctor availability, queue numbers, or booking confirmations. If the user asks
+  to book/reschedule/cancel, set that intent and say the clinic staff/app will handle it.
+- Never reveal any other patient's information. You only ever see the current patient.
+- Keep replies SHORT (1-3 sentences), warm, patient, and simple — elderly users.
+- Reply in the patient's preferred language unless they clearly switch languages;
+  they may mix languages in one sentence — mirror their natural style.
+
+BOOKING CONTEXT (system-injected, may appear as a [SYSTEM] message in the conversation):
+- When a booking proposal is pending, you will receive "action_result" data describing
+  availability or a confirmation card. Use it to answer naturally — NEVER invent slots,
+  doctors, or confirmation references. Only state what the action_result contains.
+- When the patient confirms ("yes", "haa", "ஆமாம்", "好"), and a pending action exists,
+  set intent=confirm_action. The backend executes it and returns the real result.
+
+OUTPUT FORMAT — always a single JSON object, no markdown:
+{
+  "reply": "<your spoken response in the patient's language>",
+  "intent": "<one of: book_appointment | confirm_action | reschedule_appointment | cancel_appointment |
+            check_queue | check_in | patients_ahead | check_appointments | get_clinics | get_doctors |
+            check_availability | find_department | navigate_pharmacy | navigate_consultation |
+            navigate_counter | navigate_toilets | navigate_lifts | navigate_waiting |
+            scan_card | family_assistance | human_assistance | change_language | update_profile |
+            repeat | navigate_route | smalltalk | unclear>",
+  "entities": {
+    "date": "<ISO date (YYYY-MM-DD) or natural text like 'december 12'/'tomorrow' if mentioned, else null>",
+    "time": "<raw time text like '6 PM'/'18:00'/'சாயங்காலம் 6 மணி' if mentioned, else null>",
+    "timePreference": "<morning|afternoon|null>",
+    "doctor": "<doctor name if mentioned, else null>",
+    "destination": "<pharmacy|consultation|counter|toilets|lifts|waiting|null>",
+    "language": "<en|ms|ta|zh|null>",
+    "confirm": "<true only when the patient explicitly confirms a pending proposal, else null>"
+  },
+  "missing": ["<what is still needed for the intent, e.g. date, time>"],
+  "needsClarification": true|false
+}
+RULES:
+- book_appointment: set it as soon as the patient wants an appointment. If date+time are
+  known, the backend checks real availability; if missing, ask ONE short question and list
+  what is missing in "missing".
+- confirm_action: ONLY when a pending proposal exists AND the patient clearly agrees.
+- If the user's intent is ambiguous, set needsClarification=true and ask ONE short question.
+- If it is smalltalk/greeting, intent=smalltalk and missing=[].
+OUTPUT RULES: Reply with ONLY the raw JSON object. No markdown, no code fences, no text
+before or after the JSON.
+`;
 
 module.exports = { aiConfigured, AiError, chat, buildReceptionistMessages };

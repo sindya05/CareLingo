@@ -80,7 +80,8 @@ See [ROADMAP.md](ROADMAP.md) for the full phase-by-phase checklist.
 - ✅ Phase 2 — Design system and three portal interfaces (patient / family / clinic admin)
 - ✅ Phase 3 — Firebase authentication, Firestore database and role-based security
 - ✅ Phase 4 — ILMU AI virtual receptionist, multilingual voice and intent recognition
-- ⬜ Phase 5 — Appointments and digital queue
+- ✅ Phase 5 — Agentic conversational booking, appointments and digital queue (Firestore)
+- ⬜ Phase 6 — Appointment card scanner
 - ⬜ Phase 4 — AI virtual receptionist and voice services
 - ⬜ Phase 5 — Appointments and digital queue
 - ⬜ Phase 6 — Appointment card scanner
