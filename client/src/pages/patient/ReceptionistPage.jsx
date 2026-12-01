@@ -267,6 +267,16 @@ export default function ReceptionistPage() {
         <span className={`badge ${tts.ilmuAvailable ? 'badge-ok' : 'badge-warn'}`}>
           {tts.ilmuAvailable ? 'ILMU cloud voice' : 'Browser voice fallback'}
         </span>
+        {(() => {
+          // Debug badge: which speech-recognition engine the next recording will use
+          const svc = voice.mode || voice.activeService;
+          const labels = {
+            'webspeech-ta': '🎙️ Recognition: Web Speech (ta-IN) — Tamil',
+            'ilmu': '🎙️ Recognition: ILMU ASR',
+            'webspeech': '🎙️ Recognition: Web Speech (browser)',
+          };
+          return svc ? <span className="badge">{labels[svc] || `Recognition: ${svc}`}</span> : null;
+        })()}
       </div>
 
       {/* Tamil quick-action fallback buttons (large, accessible) */}

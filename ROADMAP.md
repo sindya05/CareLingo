@@ -58,6 +58,7 @@ Last updated: Phase 4 complete.
 - [x] ILMU TTS (ilmu-tts-v2.1) primary (all 4 languages incl. Tamil audio) + Web Speech fallback; speed clamped to official 0.8–1.2; repeat/pause/stop; overlap prevention
 - [x] HTTP 402 out-of-credit handling with graceful text-mode degradation
 - [x] Tamil quick-action buttons (ASR unreliable for Tamil — documented)
+- [x] Tamil recognition: Web Speech ta-IN is primary when browser-supported (auto-selected on language change); ILMU ASR remains for en/ms/zh; active engine shown in UI; Whisper self-hosting documented as future option (not integrated — awaiting approval)
 - [x] Avatar states driven by real activity (listening/thinking/speaking/error)
 - [x] Navigation intents wired to existing routes; Phase 5 actions clearly announced as not yet functional
 - [x] Language switching tears down voice sessions immediately (mic/recorder/state/stale requests); mic start verification with retry; playback interruption; consecutive recordings verified

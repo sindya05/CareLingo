@@ -321,7 +321,13 @@ export function useVoiceInput({ language, onTranscript, consentGiven }) {
     // Ensure nothing from a previous session lingers
     if (recorderRef.current || wsRef.current || streamRef.current) cancelAll();
     try {
-      if (mediaRecorderSupported) {
+      // Tamil: ILMU ASR does not support Tamil reliably — prefer Web Speech ta-IN
+      // when the browser provides it; fall back to ILMU ASR otherwise.
+      const tamilPrefersWebSpeech = langRef.current === 'ta' && webSpeechSupported;
+      if (tamilPrefersWebSpeech) {
+        setMode('webspeech-ta');
+        startWebSpeech();
+      } else if (mediaRecorderSupported) {
         setMode('ilmu');
         await startIlmu();
       } else if (webSpeechSupported) {
@@ -351,6 +357,10 @@ export function useVoiceInput({ language, onTranscript, consentGiven }) {
     supported: mediaRecorderSupported || webSpeechSupported,
     webSpeechSupported,
     mode, recording, processing, transcript, error,
+    // Which engine the NEXT start will use (for the debug badge)
+    activeService: langRef.current === 'ta'
+      ? (webSpeechSupported ? 'webspeech-ta' : 'ilmu')
+      : mediaRecorderSupported ? 'ilmu' : webSpeechSupported ? 'webspeech' : null,
     setTranscript, start, stop, cancelAll, submitTranscript,
   };
 }

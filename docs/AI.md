@@ -105,17 +105,26 @@ Tested live: "I have severe chest pain right now" → advises calling 999 immedi
 ### Tamil strategy
 
 - **TTS: works well** via ILMU (verified HTTP 200 + audio).
-- **ASR: unreliable.** Live round-trip of Tamil TTS audio came back garbled, and the
-  official docs do not list Tamil support. Mixed Tamil+English speech also degrades.
-- Therefore when the preferred language is Tamil:
-  - ILMU ASR is still attempted (its Tamil output sometimes suffices after patient
-    correction), but every transcript requires explicit confirmation before sending.
-  - **Large Tamil quick-action buttons** (book doctor, collect medicine, queue number,
-    human assistance) provide a one-tap reliable alternative.
-  - The text-input alternative and retry/correct/discard controls are always available.
-  - No actions are executed from uncertain transcriptions.
-- A self-hosted Whisper model was considered but rejected for now: it needs GPU hosting
-  that exceeds the free deployment budget. Revisit if Tamil accuracy becomes a blocker.
+- **Speech recognition: Web Speech `ta-IN` is now the PRIMARY** when the browser supports it
+  (Chrome/Edge desktop & Android). ILMU ASR remains primary for English, Bahasa Melayu and
+  Mandarin, and is the automatic fallback for Tamil when Web Speech is unavailable. The
+  active engine is shown live in the UI ("Recognition: Web Speech (ta-IN) — Tamil" /
+  "ILMU ASR" / "Web Speech (browser)") so testers always know which path ran. Selection
+  happens automatically when the language changes; no refresh needed.
+- Every Tamil transcript still requires explicit patient confirmation before sending, and
+  **large Tamil quick-action buttons** (book doctor, collect medicine, queue number, human
+  assistance) plus retry/correct/discard controls remain available. No actions execute from
+  uncertain transcriptions. Mixed Tamil-English speech works where the underlying engine
+  handles code-switching (Web Speech ta-IN does for common cases; quality varies by accent
+  and device).
+- **Whisper (investigated, not integrated — awaiting approval):** multilingual Whisper
+  models support Tamil, but usable accuracy needs the small (~850 MB RAM) or medium
+  (~2.1 GB RAM) model — beyond free-tier hosting for a hackathon. Self-hosting via
+  whisper.cpp (MIT licence, OpenAI-compatible HTTP server) is the recommended future path:
+  quantized small/medium models on a modest VPS could serve Tamil + code-mixed input. A
+  free Hugging Face Inference endpoint is possible but rate-limited and unstable for live
+  demos. Not integrated because it would require hosting commitments or paid capacity;
+  will be added on approval.
 
 ### Privacy
 
