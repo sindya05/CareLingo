@@ -40,15 +40,26 @@ npm run dev:server
 npm run dev:client
 ```
 
-Open **http://localhost:5173** in your browser. The landing page shows a green
-"Backend connected" badge when the Express API is reachable.
+Open **http://localhost:5173** in your browser.
+
+### Previewing the three portals
+
+| Portal | URL | Notes |
+|---|---|---|
+| Patient | `http://localhost:5173/#/` | Splash → language → login → home. Bottom-nav for mobile. |
+| Family | `http://localhost:5173/#/family` | Caregiver dashboard demo. |
+| Clinic Admin | `http://localhost:5173/#/admin` | Sidebar dashboard with demo statistics. |
+
+All portal data is **clearly labelled demonstration data** — the AI replies are scripted,
+OCR is simulated, and nothing is persisted yet. Firebase and real AI integration begin in
+Phase 3–4.
 
 ## Development Status
 
 See [ROADMAP.md](ROADMAP.md) for the full phase-by-phase checklist.
 
 - ✅ Phase 1 — Project initialisation and architecture
-- ⬜ Phase 2 — UI, navigation and three portal layouts
+- ✅ Phase 2 — Design system and three portal interfaces (patient / family / clinic admin)
 - ⬜ Phase 3 — Authentication, Firebase and database structure
 - ⬜ Phase 4 — AI virtual receptionist and voice services
 - ⬜ Phase 5 — Appointments and digital queue

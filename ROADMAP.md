@@ -1,6 +1,6 @@
 # CareLingo — Development Roadmap
 
-Last updated: Phase 1 complete.
+Last updated: Phase 2 complete.
 
 ## Phase Checklist
 
@@ -13,14 +13,19 @@ Last updated: Phase 1 complete.
 - [x] Working landing page verifying frontend ↔ backend connection
 - [x] Renamed to CareLingo; Git initialised and pushed to GitHub (main)
 
-### Phase 2 — UI, navigation and three portal layouts ⬜
-- [ ] Design system (colours, typography, reusable components)
-- [ ] Patient portal layout + routing (home, receptionist, booking, queue, scanner, map, profile…)
-- [ ] Family portal layout + routing
-- [ ] Clinic admin portal layout + routing
-- [ ] Language switcher scaffold (EN / BM / TA / ZH)
-- [ ] Responsive mobile-first layout
-- [ ] Page transitions and loading states
+### Phase 2 — UI, navigation and three portal layouts ✅
+- [x] Design system (teal/blue palette, rounded cards, animations, reusable CSS components)
+- [x] CareLingo logo and branding
+- [x] Patient portal: splash, language select (native scripts), login/register, home, receptionist, booking, queue, scanner, navigator, appointments, notifications, profile, family bridge, help
+- [x] AI Virtual Receptionist signature interface: animated avatar (blink/talk/think/listen states), voice waveform, mic button, conversation log, text input, repeat/slow-speech controls — scripted demo replies, clearly labelled
+- [x] Smart Scanner interface: camera frame, scan animation, editable extraction, history — OCR simulated
+- [x] Digital Queue interface: large numbers, progress bar, check-in flow
+- [x] Family Bridge patient view + full Family portal (dashboard, patients, appointments, notifications, permissions)
+- [x] Hospital Voice Navigator: interactive demo floor plan (SVG), working BFS route calculation, step-by-step instructions in 4 languages, large arrows, staff assist button
+- [x] Clinic admin portal: sidebar layout, dashboard with chart, patients, doctors, appointments, working demo queue (call next/skip/complete), schedules, maps, reports, settings
+- [x] React Router navigation across all 27 routes — all links verified working
+- [x] Responsive layouts (mobile bottom nav, collapsible admin sidebar)
+- [ ] Backend persistence of any portal data (Phase 3+)
 
 ### Phase 3 — Authentication, Firebase and database structure ⬜
 - [ ] Firebase project setup and config

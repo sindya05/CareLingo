@@ -1,63 +1,85 @@
-import { useState, useEffect } from 'react';
-import './App.css';
+import { HashRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { AppProvider } from './context/AppContext';
+import Splash from './pages/Splash';
+import LanguageSelect from './pages/LanguageSelect';
+import Login from './pages/Login';
+import AppShell from './components/AppShell';
 
-const BACKEND_URL = 'http://localhost:5000/api/health';
+import PatientHome from './pages/patient/PatientHome';
+import ReceptionistPage from './pages/patient/ReceptionistPage';
+import BookingPage from './pages/patient/BookingPage';
+import QueuePage from './pages/patient/QueuePage';
+import ScannerPage from './pages/patient/ScannerPage';
+import NavigatorPage from './pages/patient/NavigatorPage';
+import AppointmentsPage from './pages/patient/AppointmentsPage';
+import NotificationsPage from './pages/patient/NotificationsPage';
+import ProfilePage from './pages/patient/ProfilePage';
+import FamilyBridgePage from './pages/patient/FamilyBridgePage';
+import HelpPage from './pages/patient/HelpPage';
 
-function App() {
-  const [health, setHealth] = useState(null);
-  const [error, setError] = useState(false);
+import FamilyDashboard from './pages/family/FamilyDashboard';
+import FamilyPatients from './pages/family/FamilyPatients';
+import FamilyAppointments from './pages/family/FamilyAppointments';
+import FamilyNotifications from './pages/family/FamilyNotifications';
+import FamilyPermissions from './pages/family/FamilyPermissions';
 
-  useEffect(() => {
-    fetch(BACKEND_URL)
-      .then((res) => res.json())
-      .then((data) => setHealth(data))
-      .catch(() => setError(true));
-  }, []);
+import AdminLayout from './pages/admin/AdminLayout';
+import AdminDashboard from './pages/admin/AdminDashboard';
+import AdminPatients from './pages/admin/AdminPatients';
+import AdminDoctors from './pages/admin/AdminDoctors';
+import AdminAppointments from './pages/admin/AdminAppointments';
+import AdminQueue from './pages/admin/AdminQueue';
+import AdminSchedules from './pages/admin/AdminSchedules';
+import AdminMaps from './pages/admin/AdminMaps';
+import AdminReports from './pages/admin/AdminReports';
+import AdminSettings from './pages/admin/AdminSettings';
 
-  const features = [
-    { icon: '🎙️', title: 'AI Voice Assistant', desc: 'Speak naturally in English, BM, Tamil or Mandarin — the AI understands you.' },
-    { icon: '👩‍⚕️', title: 'Virtual Receptionist', desc: 'A friendly receptionist that books appointments through conversation.' },
-    { icon: '🎫', title: 'Card Scanner', desc: 'Scan physical appointment cards and save them digitally.' },
-    { icon: '🔢', title: 'Digital Queue', desc: 'See your queue number and waiting time in real time.' },
-    { icon: '👨‍👩‍👧', title: 'Family Bridge', desc: 'Let trusted family members help you remotely.' },
-    { icon: '🧭', title: 'Voice Navigator', desc: 'Step-by-step voice directions inside the hospital.' },
-  ];
-
+export default function App() {
   return (
-    <div className="app">
-      <header className="hero">
-        <div className="badge">ILMUcode Jom Bina Hackathon 2026</div>
-        <h1>Care<span className="accent">Lingo</span></h1>        <p className="tagline">Healthcare begins with your voice.</p>
-        <p className="subtitle">
-          An intelligent healthcare accessibility platform that lets elderly patients book
-          appointments, track queues and navigate hospitals through natural voice conversation.
-        </p>
-        <div className="status-card">
-          {health ? (
-            <span className="status ok">✅ Backend connected — {health.service} v{health.version}</span>
-          ) : error ? (
-            <span className="status err">⚠️ Backend not reachable — start the server on port 5000</span>
-          ) : (
-            <span className="status">⏳ Checking backend connection…</span>
-          )}
-        </div>
-      </header>
+    <AppProvider>
+      <HashRouter>
+        <Routes>
+          {/* Onboarding */}
+          <Route path="/" element={<Splash />} />
+          <Route path="/language" element={<LanguageSelect />} />
+          <Route path="/login" element={<Login />} />
 
-      <main className="grid">
-        {features.map((f) => (
-          <div className="card" key={f.title}>
-            <div className="icon">{f.icon}</div>
-            <h3>{f.title}</h3>
-            <p>{f.desc}</p>
-          </div>
-        ))}
-      </main>
+          {/* Patient portal */}
+          <Route path="/app/*" element={<AppShell portal="patient"><PatientHome /></AppShell>} />
+          <Route path="/app/receptionist" element={<AppShell portal="patient"><ReceptionistPage /></AppShell>} />
+          <Route path="/app/book" element={<AppShell portal="patient"><BookingPage /></AppShell>} />
+          <Route path="/app/queue" element={<AppShell portal="patient"><QueuePage /></AppShell>} />
+          <Route path="/app/scan" element={<AppShell portal="patient"><ScannerPage /></AppShell>} />
+          <Route path="/app/navigator" element={<AppShell portal="patient"><NavigatorPage /></AppShell>} />
+          <Route path="/app/appointments" element={<AppShell portal="patient"><AppointmentsPage /></AppShell>} />
+          <Route path="/app/notifications" element={<AppShell portal="patient"><NotificationsPage /></AppShell>} />
+          <Route path="/app/profile" element={<AppShell portal="patient"><ProfilePage /></AppShell>} />
+          <Route path="/app/family" element={<AppShell portal="patient"><FamilyBridgePage /></AppShell>} />
+          <Route path="/app/help" element={<AppShell portal="patient"><HelpPage /></AppShell>} />
 
-      <footer>
-        <p>Phase 1 — Development environment verified. Three portals coming in Phase 2.</p>
-      </footer>
-    </div>
+          {/* Family portal */}
+          <Route path="/family" element={<AppShell portal="family"><FamilyDashboard /></AppShell>} />
+          <Route path="/family/patients" element={<AppShell portal="family"><FamilyPatients /></AppShell>} />
+          <Route path="/family/appointments" element={<AppShell portal="family"><FamilyAppointments /></AppShell>} />
+          <Route path="/family/notifications" element={<AppShell portal="family"><FamilyNotifications /></AppShell>} />
+          <Route path="/family/permissions" element={<AppShell portal="family"><FamilyPermissions /></AppShell>} />
+
+          {/* Clinic administration portal */}
+          <Route path="/admin" element={<AdminLayout />}>
+            <Route index element={<AdminDashboard />} />
+            <Route path="patients" element={<AdminPatients />} />
+            <Route path="doctors" element={<AdminDoctors />} />
+            <Route path="appointments" element={<AdminAppointments />} />
+            <Route path="queue" element={<AdminQueue />} />
+            <Route path="schedules" element={<AdminSchedules />} />
+            <Route path="maps" element={<AdminMaps />} />
+            <Route path="reports" element={<AdminReports />} />
+            <Route path="settings" element={<AdminSettings />} />
+          </Route>
+
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </HashRouter>
+    </AppProvider>
   );
 }
-
-export default App;
