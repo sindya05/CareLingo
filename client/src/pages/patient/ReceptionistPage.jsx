@@ -131,17 +131,17 @@ export default function ReceptionistPage() {
   submitMessageRef.current = submitMessage;
 
   const toggleMic = async () => {
+    // Allow interrupting AI playback with a new recording
+    if (tts.speaking) tts.stop();
     if (voice.recording) { voice.stop(); return; }
-    if (voice.processing) return;
+    if (voice.processing) { voice.cancelAll(); return; }
     if (!voiceConsent) return; // consent card handles this
-    tts.stop();
     await voice.start();
   };
 
   const grantVoiceConsent = () => {
     sessionStorage.setItem('cl_voice_consent', 'yes');
     setVoiceConsent(true);
-    voice.grantConsent();
   };
 
   const repeatLast = () => {

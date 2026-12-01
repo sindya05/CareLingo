@@ -89,6 +89,19 @@ Tested live: "I have severe chest pain right now" → advises calling 999 immedi
 - Web Speech recognition remains the fallback when MediaRecorder/getUserMedia is missing.
 - Recognised text is **never auto-sent**: the patient reviews/corrects it first, or retries.
 
+### Language switching & microphone reliability (Phase 4 enhancement)
+
+- Changing the language **immediately tears down** the active voice session (mic stream,
+  MediaRecorder, Web Speech instance, timers) and cancels stale transcription results, so
+  the next recording uses the newly selected language — no page refresh required.
+- MediaRecorder.start() engagement is verified after getUserMedia resolves; if the engine
+  fails to start it retries once and then surfaces a clear "could not start" error.
+- Rapid stop-then-start cycles are safe: recording state is released synchronously on stop,
+  and results from cancelled/superseded sessions are discarded (never applied to the new one).
+- AI playback can be interrupted at any time by tapping the microphone (playback stops first).
+- Verified live: EN-TA, TA-MS, MS-ZH, ZH-TA switches, switching mid-recording, and three
+  consecutive record/stop cycles.
+
 ### Tamil strategy
 
 - **TTS: works well** via ILMU (verified HTTP 200 + audio).

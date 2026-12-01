@@ -60,6 +60,7 @@ Last updated: Phase 4 complete.
 - [x] Tamil quick-action buttons (ASR unreliable for Tamil — documented)
 - [x] Avatar states driven by real activity (listening/thinking/speaking/error)
 - [x] Navigation intents wired to existing routes; Phase 5 actions clearly announced as not yet functional
+- [x] Language switching tears down voice sessions immediately (mic/recorder/state/stale requests); mic start verification with retry; playback interruption; consecutive recordings verified
 - [x] docs/AI.md — architecture, safety, language results, limitations
 - [ ] Voice recordings are never stored (browser processes audio in memory) — confirmed by design
 - [ ] Appointment booking via voice executes real transactions (Phase 5)

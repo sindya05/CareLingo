@@ -15,6 +15,8 @@ export function useCareLingoTts({ language, slow }) {
   const webSpeech = useWebSpeechSynthesis();
   const speedRef = useRef(1.0);
   speedRef.current = slow ? 0.8 : 1.0; // within official 0.8–1.2
+  const langRef = useRef(language);
+  langRef.current = language;
 
   const cleanupUrl = () => {
     if (urlRef.current) { URL.revokeObjectURL(urlRef.current); urlRef.current = null; }
@@ -27,8 +29,13 @@ export function useCareLingoTts({ language, slow }) {
     setSpeaking(false);
   }, [webSpeech]);
 
+  // Language changed → stop current playback so stale audio doesn't continue
+  useEffect(() => {
+    stopAll();
+  }, [language, stopAll]);
+
   const speakIlmu = useCallback(async (text) => {
-    const url = await synthesizeSpeech({ text, language, speed: speedRef.current });
+    const url = await synthesizeSpeech({ text, language: langRef.current, speed: speedRef.current });
     cleanupUrl();
     urlRef.current = url;
     await new Promise((resolve, reject) => {
@@ -40,7 +47,7 @@ export function useCareLingoTts({ language, slow }) {
     });
     audioRef.current = null;
     cleanupUrl();
-  }, [language]);
+  }, []);
 
   const speak = useCallback(async (text, { onEnd } = {}) => {
     stopAll();
@@ -50,18 +57,15 @@ export function useCareLingoTts({ language, slow }) {
       if (ilmuAvailable) {
         await speakIlmu(text);
       } else {
-        // Fallback: browser voice (may be missing for some languages — flagged by caller)
-        webSpeech.speak(text, { lang: language, rate: speedRef.current, onEnd });
+        webSpeech.speak(text, { lang: langRef.current, rate: speedRef.current, onEnd });
       }
     } catch (err) {
-      if (err.code === 'speech_out_of_credits' || err.code === 'speech_busy' ||
-          err.code === 'speech_upstream_error' || err.code === 'ai_not_configured' ||
-          err.status === 402 || err.status === 502 || err.status === 503) {
-        // ILMU unavailable → permanently prefer Web Speech until reload
+      if (['speech_out_of_credits', 'speech_busy', 'speech_upstream_error', 'ai_not_configured'].includes(err.code) ||
+          [402, 502, 503].includes(err.status)) {
         setIlmuAvailable(false);
         setLastError(err.code || 'ilmu_unavailable');
         await new Promise((resolve) => {
-          webSpeech.speak(text, { lang: language, rate: speedRef.current, onEnd: resolve });
+          webSpeech.speak(text, { lang: langRef.current, rate: speedRef.current, onEnd: resolve });
         });
       } else {
         setLastError(err.code || err.message);
@@ -70,7 +74,7 @@ export function useCareLingoTts({ language, slow }) {
       setSpeaking(false);
       onEnd?.();
     }
-  }, [ilmuAvailable, speakIlmu, stopAll, webSpeech, language]);
+  }, [ilmuAvailable, speakIlmu, stopAll, webSpeech]);
 
   const pause = useCallback(() => {
     if (audioRef.current) audioRef.current.pause();
@@ -116,7 +120,7 @@ function useWebSpeechSynthesis() {
     const utter = new SpeechSynthesisUtterance(text);
     if (voice) utter.voice = voice;
     utter.lang = voice?.lang || lang;
-    utter.rate = Math.min(1.2, Math.max(0.8, rate)); // keep within ILMU-equivalent range
+    utter.rate = Math.min(1.2, Math.max(0.8, rate));
     utter.onend = () => onEnd?.();
     utter.onerror = () => onEnd?.();
     window.speechSynthesis.speak(utter);
@@ -133,32 +137,34 @@ function useWebSpeechSynthesis() {
 /**
  * Voice input: ILMU ASR (primary, cross-browser via MediaRecorder) with
  * Web Speech recognition as fallback on Chromium.
- * - picks a supported MediaRecorder format dynamically
- * - 60 s max duration guard
+ * - consent is passed in from the page (single source of truth)
+ * - 60 s max duration, dynamic format selection
  * - audio exists only in memory; the Blob is discarded after transcription
+ * - cancelAll() fully releases mic/recorder and cancels stale requests
  */
 const STT_LOCALES = { en: 'en-MY', ms: 'ms-MY', ta: 'ta-IN', zh: 'zh-CN' };
 const MAX_RECORD_MS = 60000;
 
 export function useVoiceInput({ language, onTranscript, consentGiven }) {
   const webSpeechSupported = typeof window !== 'undefined' && ('SpeechRecognition' in window || 'webkitSpeechRecognition' in window);
-  const mediaRecorderSupported = typeof window !== 'undefined' && typeof MediaRecorder !== 'undefined' && navigator.mediaDevices?.getUserMedia;
+  const mediaRecorderSupported = typeof window !== 'undefined' && typeof MediaRecorder !== 'undefined' && !!navigator.mediaDevices?.getUserMedia;
 
-  const [mode, setMode] = useState(null);        // 'ilmu' | 'webspeech' | null (decided on start)
+  const [mode, setMode] = useState(null);
   const [recording, setRecording] = useState(false);
   const [processing, setProcessing] = useState(false);
   const [transcript, setTranscript] = useState('');
   const [error, setError] = useState(null);
-  const [consentNeeded, setConsentNeeded] = useState(true);
   const recorderRef = useRef(null);
   const streamRef = useRef(null);
   const timerRef = useRef(null);
   const chunksRef = useRef([]);
   const wsRef = useRef(null);
   const wsFinalRef = useRef('');
-  const doneRef = useRef(false);
+  const supersededRef = useRef(false); // marks results of a cancelled session
   const onTranscriptRef = useRef(onTranscript);
   onTranscriptRef.current = onTranscript;
+  const langRef = useRef(language);
+  langRef.current = language;
 
   const pickMime = () => {
     const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4', 'audio/aac'];
@@ -173,8 +179,39 @@ export function useVoiceInput({ language, onTranscript, consentGiven }) {
     if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null; }
   };
 
+  /** Full teardown: mic stream, recorder, web-speech session, timers, states. */
+  const cancelAll = useCallback(() => {
+    supersededRef.current = true; // stale results from this session are dropped
+    if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+      try { recorderRef.current.onstop = null; recorderRef.current.stop(); } catch { /* noop */ }
+    }
+    recorderRef.current = null;
+    if (wsRef.current) {
+      try { wsRef.current.onend = null; wsRef.current.onresult = null; wsRef.current.abort(); } catch { /* noop */ }
+      wsRef.current = null;
+    }
+    cleanupStream();
+    setRecording(false);
+    setProcessing(false);
+  }, []);
+
+  // LANGUAGE CHANGE: tear down any active session so the next start uses the new language
+  useEffect(() => {
+    cancelAll();
+    setTranscript('');
+    setError(null);
+  }, [language, cancelAll]);
+
+  // Consent revoked/changed → stop everything
+  useEffect(() => {
+    if (!consentGiven) cancelAll();
+  }, [consentGiven, cancelAll]);
+
   const stop = useCallback(() => {
-    if (recorderRef.current && recorderRef.current.state !== 'inactive') recorderRef.current.stop();
+    // Graceful stop: finish the recording normally (results still delivered).
+    // Set state immediately so a rapid start() right after is not blocked by stale state.
+    setRecording(false);
+    if (recorderRef.current && recorderRef.current.state !== "inactive") recorderRef.current.stop();
     if (wsRef.current) { try { wsRef.current.stop(); } catch { /* noop */ } }
     setRecording(false);
   }, []);
@@ -182,44 +219,62 @@ export function useVoiceInput({ language, onTranscript, consentGiven }) {
   const startIlmu = useCallback(async () => {
     const mime = pickMime();
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    if (supersededRef.current) { stream.getTracks().forEach((t) => t.stop()); return; }
     streamRef.current = stream;
     chunksRef.current = [];
-    doneRef.current = false;
     const recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+    recorderRef.current = recorder;
     recorder.ondataavailable = (e) => { if (e.data.size > 0) chunksRef.current.push(e.data); };
     recorder.onstop = async () => {
       cleanupStream();
       setRecording(false);
       const blob = new Blob(chunksRef.current, { type: recorder.mimeType || 'audio/webm' });
       chunksRef.current = [];
-      if (blob.size < 2000 || doneRef.current) return; // too short or already superseded
+      if (supersededRef.current) return; // session cancelled — discard audio
+      if (blob.size < 2000) return; // too short to contain speech
       setProcessing(true);
       try {
-        const { text } = await transcribeAudio({ blob, language, mimeType: blob.type });
-        if (!doneRef.current && onTranscriptRef.current) onTranscriptRef.current(text);
-        else setTranscript(text);
+        const { text } = await transcribeAudio({ blob, language: langRef.current, mimeType: blob.type });
+        if (!supersededRef.current && onTranscriptRef.current) onTranscriptRef.current(text);
       } catch (err) {
+        if (supersededRef.current) return;
         if (err.code === 'asr_no_speech') setError("I couldn't hear any speech. Please try again.");
         else if (err.code === 'speech_out_of_credits') setError('Voice service is out of credits. Please type your message instead.');
-        else if (!doneRef.current) setError(err.message || 'Speech recognition failed. Please try again.');
+        else setError(err.message || 'Speech recognition failed. Please try again.');
       } finally {
         setProcessing(false);
       }
     };
     recorder.onerror = () => { cleanupStream(); setRecording(false); setError('Recording failed. Please try again.'); };
-    recorderRef.current = recorder;
     recorder.start();
+    // Verify the engine actually engaged — some environments resolve getUserMedia but
+    // MediaRecorder.start() silently no-ops. Retry once, then surface a clear error.
+    await new Promise((r) => setTimeout(r, 700));
+    if (recorder.state === 'inactive') {
+      try {
+        recorder.start();
+        await new Promise((r) => setTimeout(r, 700));
+      } catch { /* fall through to error below */ }
+      if (recorder.state === 'inactive') {
+        cleanupStream();
+        setError('Could not start recording. Please tap the microphone again.');
+        return;
+      }
+    }
     setRecording(true);
-    timerRef.current = setTimeout(() => { if (recorder.state !== 'inactive') recorder.stop(); }, MAX_RECORD_MS);
-  }, [language]);
+    timerRef.current = setTimeout(() => {
+      if (recorderRef.current && recorderRef.current.state !== 'inactive') recorderRef.current.stop();
+    }, MAX_RECORD_MS);
+  }, []);
 
   const startWebSpeech = useCallback(() => {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     const rec = new SR();
     rec.continuous = false;
     rec.interimResults = true;
-    rec.lang = STT_LOCALES[language] || 'en-MY';
+    rec.lang = STT_LOCALES[langRef.current] || 'en-MY';
     wsFinalRef.current = '';
+    supersededRef.current = false;
     rec.onresult = (event) => {
       let interim = '';
       for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -253,15 +308,20 @@ export function useVoiceInput({ language, onTranscript, consentGiven }) {
     wsRef.current = rec;
     rec.start();
     setRecording(true);
-  }, [language]);
+  }, []);
 
   const start = useCallback(async () => {
-    if (recording || processing) return; // duplicate submission guard
+    // Duplicate-submission guard: only block if a recording is truly active.
+    // A lingering 'processing' from a just-stopped clip must not block the next one.
+    if (recording) return;
+    if (!consentGiven) { setError('Please allow voice features first.'); return; }
     setError(null);
     setTranscript('');
-    if (consentNeeded) { setConsentNeeded(true); return; } // caller must collect consent first
+    supersededRef.current = false;
+    // Ensure nothing from a previous session lingers
+    if (recorderRef.current || wsRef.current || streamRef.current) cancelAll();
     try {
-      if (mediaRecorderSupported && (ilmuOrAny() || !webSpeechSupported)) {
+      if (mediaRecorderSupported) {
         setMode('ilmu');
         await startIlmu();
       } else if (webSpeechSupported) {
@@ -274,32 +334,23 @@ export function useVoiceInput({ language, onTranscript, consentGiven }) {
       const name = err?.name || '';
       if (name === 'NotAllowedError') setError('Microphone permission denied. Please allow microphone access and try again.');
       else if (name === 'NotFoundError') setError('No microphone found. Please connect a microphone.');
-      else setError('Could not start recording. Please try again.');
+      else setError('Could not start recording: ' + (err.message || 'unknown error'));
       cleanupStream();
       setRecording(false);
     }
-  }, [recording, processing, consentNeeded, mediaRecorderSupported, webSpeechSupported, startIlmu, startWebSpeech]);
-
-  // Decide ILMU-vs-webspeech dynamically: prefer ILMU when MediaRecorder exists;
-  // Web Speech is the fallback when getUserMedia/MediaRecorder is unavailable.
-  function ilmuOrAny() { return mediaRecorderSupported; }
+  }, [recording, consentGiven, mediaRecorderSupported, webSpeechSupported, startIlmu, startWebSpeech, cancelAll]);
 
   const submitTranscript = useCallback(() => {
     const t = transcript.trim();
     if (!t) return null;
     setTranscript('');
-    doneRef.current = true;
-    if (onTranscriptRef.current) onTranscriptRef.current(t);
     return t;
   }, [transcript]);
-
-  const grantConsent = useCallback(() => setConsentNeeded(false), []);
 
   return {
     supported: mediaRecorderSupported || webSpeechSupported,
     webSpeechSupported,
     mode, recording, processing, transcript, error,
-    setTranscript, start, stop, submitTranscript,
-    consentNeeded, grantConsent, consentNeededState: consentNeeded,
+    setTranscript, start, stop, cancelAll, submitTranscript,
   };
 }
