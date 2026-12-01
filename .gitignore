@@ -4,3 +4,13 @@ dist/
 .env.local
 *.log
 .DS_Store
+
+# Firebase service account / private keys
+serviceAccountKey*.json
+serviceAccount*
+*.pem
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+client/.env
+client/.env.local

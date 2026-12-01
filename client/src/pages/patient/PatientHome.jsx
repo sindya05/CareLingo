@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import Receptionist from '../../components/Receptionist';
 import { useApp } from '../../context/AppContext';
+import { useAuth } from '../../context/AuthContext';
 
 const shortcuts = [
   { to: '/app/receptionist', icon: '🎙️', label: 'Talk to AI' },
@@ -14,13 +15,15 @@ const shortcuts = [
 
 export default function PatientHome() {
   const { userName, conversation } = useApp();
+  const { user } = useAuth();
+  const displayName = user?.name || userName;
 
   return (
     <div className="page">
       <section className="card" style={{ marginBottom: '1.4rem' }}>
         <Receptionist state="idle" size={130} />
         <div style={{ textAlign: 'center' }}>
-          <h2 style={{ marginBottom: 4 }}>Hello, {userName}! 👋</h2>
+          <h2 style={{ marginBottom: 4 }}>Hello, {displayName}! 👋</h2>
           <p style={{ color: 'var(--muted)', fontSize: '1.1rem' }}>
             Tap the microphone below and just speak — no perfect sentences needed.
           </p>

@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
 import DemoBanner from '../../components/DemoBanner';
+import { useAuth } from '../../context/AuthContext';
 
 const DEMO_PATIENTS = [
   { id: 1, name: 'Aunty Mei Ling', age: 74, next: 'Dr. Aisyah Tan — Wed 10 Dec, 09:30', queue: 12, serving: 8 },
@@ -7,9 +8,13 @@ const DEMO_PATIENTS = [
 ];
 
 export default function FamilyDashboard() {
+  const { user } = useAuth();
   return (
     <div className="page">
       <div className="page-title"><span style={{ fontSize: '1.8rem' }}>🏠</span><h1>Family Dashboard</h1></div>
+      {user?.name && (
+        <p style={{ color: 'var(--muted)', marginTop: -8 }}>Welcome back, {user.name}. 👋</p>
+      )}
       <DemoBanner>
         Caregiver dashboard demo — you are logged in as a <strong>demonstration family member</strong>.
         Real caregiver accounts, consent and linking arrive in Phase 7.

@@ -10,7 +10,7 @@ Built for the ILMUcode Jom Bina Hackathon 2026.
 
 - **Frontend:** React + Vite (`client/`)
 - **Backend:** Node.js + Express (`server/`)
-- **Database/Auth:** Firebase Authentication + Firestore (Phase 3)
+- **Database/Auth:** Firebase Authentication + Firestore (Phase 3 — implemented)
 - **AI:** ILMU AI API for intent recognition (Phase 4)
 - **Voice:** Speech-to-text / text-to-speech (Phase 4)
 - **OCR:** appointment card scanning (Phase 6)
@@ -19,14 +19,32 @@ Built for the ILMUcode Jom Bina Hackathon 2026.
 
 ```
 CareLingo/
-├── client/       # React + Vite frontend
-│   └── src/
-├── server/       # Express API backend
-│   └── index.js  # currently: health check endpoint
-├── .env.example  # environment variable template (copy to .env)
-├── ROADMAP.md    # development roadmap & progress checklist
-└── package.json  # root scripts
+├── client/                # React + Vite frontend
+│   └── src/firebase/      # Firebase web SDK config (env-driven)
+├── server/                # Express API backend
+│   ├── firebaseAdmin.js   # Admin SDK init + ID-token verification middleware
+│   └── scripts/           # createAdmin.js (admin provisioning), seedDemoData.js
+├── firestore/
+│   └── firestore.rules    # Firestore security rules (deploy to Firebase)
+├── docs/DATABASE.md       # Firestore collections, schema & security model
+├── .env.example           # environment variable template (copy to .env / client/.env)
+├── ROADMAP.md             # development roadmap & progress checklist
+└── package.json           # root scripts
 ```
+
+## Firebase setup (Phase 3)
+
+1. Create `client/.env` with the Firebase **web config** (from Firebase Console →
+   Project settings → Your apps). Copy the `VITE_FIREBASE_*` lines from `.env.example`.
+2. Create root `.env` and set `FIREBASE_SERVICE_ACCOUNT_PATH` to a service-account
+   JSON stored **outside this repository** (Firebase Console → Service accounts).
+3. Deploy the security rules: paste `firestore/firestore.rules` into
+   Firebase Console → Firestore → Rules → Publish (or use Firebase CLI).
+4. Seed demo data: `npm run seed:demo`
+5. Create an administrator: `npm run create:admin -- "Admin Name" admin@example.com "StrongPass123"`
+
+Without steps 1–2 the app still runs in clearly-labelled **demo mode** (local
+session, no Firebase calls) so the UI remains testable.
 
 ## Getting Started
 
@@ -60,7 +78,8 @@ See [ROADMAP.md](ROADMAP.md) for the full phase-by-phase checklist.
 
 - ✅ Phase 1 — Project initialisation and architecture
 - ✅ Phase 2 — Design system and three portal interfaces (patient / family / clinic admin)
-- ⬜ Phase 3 — Authentication, Firebase and database structure
+- ✅ Phase 3 — Firebase authentication, Firestore database and role-based security
+- ⬜ Phase 4 — AI virtual receptionist and voice services
 - ⬜ Phase 4 — AI virtual receptionist and voice services
 - ⬜ Phase 5 — Appointments and digital queue
 - ⬜ Phase 6 — Appointment card scanner

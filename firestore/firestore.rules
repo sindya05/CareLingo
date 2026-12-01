@@ -1,0 +1,180 @@
+rules_version = '2';
+
+// ============================================================
+// CareLingo Firestore Security Rules (Phase 3)
+// Deploy:  firebase deploy --only firestore:rules
+//   (or paste into Firebase Console → Firestore → Rules)
+//
+// Principles:
+//  - Roles live ONLY in users/{uid}.role (set at signup / by backend script).
+//    Clients can never change their own role (see updateUser guard below).
+//  - Admin privilege additionally rests on the custom claim `admin:true`,
+//    which only the server can assign.
+//  - Caregivers can read a patient ONLY through an approved familyLinks doc.
+//  - All new collections default to DENY.
+// ============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() { return request.auth != null; }
+    function isOwner(uid) { return isSignedIn() && request.auth.uid == uid; }
+    function isAdmin() {
+      // Custom claim set ONLY by server/scripts/createAdmin.js (Admin SDK).
+      // Client-writable users.role is intentionally NOT trusted here.
+      return isSignedIn() && request.auth.token.admin == true;
+    }
+    // A caregiver with an APPROVED link to the given patient uid
+    function isLinkedCaregiver(patientUid) {
+      return isSignedIn() && request.auth.uid != patientUid && exists(/databases/$(database)/documents/familyLinks/$(request.auth.uid + '_' + patientUid))
+        && get(/databases/$(database)/documents/familyLinks/$(request.auth.uid + '_' + patientUid)).data.status == 'approved';
+    }
+
+    // ---------- users ----------
+    match /users/{uid} {
+      // Anyone signed-in may read their own user doc; admins may read all;
+      // an approved caregiver may read the patient's basic user info.
+      allow read: if isOwner(uid) || isAdmin()
+        || (isSignedIn() && exists(/databases/$(database)/documents/familyLinks/$(request.auth.uid + '_' + uid))
+            && get(/databases/$(database)/documents/familyLinks/$(request.auth.uid + '_' + uid)).data.status == 'approved');
+      // Create: only self-signup, role limited to patient/caregiver, name required
+      allow create: if isOwner(uid)
+        && request.resource.data.role in ['patient', 'caregiver']
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0;
+      // Update: self, whitelisted fields only — role/uid/email are absent from
+      // the whitelist, so they can never be changed by a client (escalation guard)
+      allow update: if isOwner(uid)
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['name', 'phone', 'age', 'preferredLanguage', 'updatedAt']);
+      // No client deletes users (Phase 9 feature will use backend)
+      allow delete: if false;
+    }
+
+    // ---------- patients ----------
+    match /patients/{patientUid} {
+      allow read: if isOwner(patientUid) || isAdmin() || isLinkedCaregiver(patientUid);
+      // Create: resource is null during create, so validate against request only
+      allow create: if isOwner(patientUid)
+        && request.resource.data.userId == patientUid;
+      // Update: whitelisted fields only; userId immutability is enforced by the
+      // whitelist (userId is absent from updatable keys)
+      allow update: if isOwner(patientUid)
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['name', 'preferredLanguage', 'phone', 'age', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // ---------- caregivers ----------
+    match /caregivers/{caregiverUid} {
+      allow read: if isOwner(caregiverUid) || isAdmin();
+      allow create, update: if isOwner(caregiverUid)
+        && request.resource.data.userId == caregiverUid;
+      allow delete: if false;
+    }
+
+    // ---------- familyLinks (id: caregiverUid_patientUid) ----------
+    match /familyLinks/{linkId} {
+      // id encodes both parties
+      function caregiverPart() { return linkId.split('_')[0]; }
+      function patientPart() { return linkId.split('_')[1]; }
+      function isParty() { return isSignedIn() && (request.auth.uid == caregiverPart() || request.auth.uid == patientPart()); }
+
+      // Both parties and admins can see the link status
+      allow read: if isAdmin() || isParty();
+      // Patient creates the invite with status 'pending'; caregiver never self-approves
+      allow create: if isSignedIn() && request.auth.uid == patientPart()
+        && request.resource.data.caregiverUid == caregiverPart()
+        && request.resource.data.patientUid == patientPart()
+        && request.resource.data.status == 'pending';
+      // ONLY the patient may change status (grant/revoke consent)
+      allow update: if isSignedIn() && request.auth.uid == patientPart()
+        && request.resource.data.status in ['pending', 'approved', 'revoked'];
+      // Patient or caregiver may remove the link
+      allow delete: if isParty() || isAdmin();
+    }
+
+    // ---------- appointmentSlots / doctors / clinics (public demo catalogue) ----------
+    match /appointmentSlots/{id} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+    match /doctors/{id} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+    match /clinics/{id} {
+      allow read: if true;              // clinic list is public info
+      allow write: if isAdmin();
+    }
+
+    // ---------- appointments ----------
+    match /appointments/{apptId} {
+      allow read: if isSignedIn()
+        && (isAdmin()
+            || resource.data.patientUid == request.auth.uid
+            || isLinkedCaregiver(resource.data.patientUid));
+      allow create: if isSignedIn()
+        && request.resource.data.patientUid == request.auth.uid
+        && request.resource.data.status == 'confirmed'
+        && request.resource.data.doctorId is string
+        && request.resource.data.clinicId is string
+        && request.resource.data.date is string
+        && request.resource.data.time is string;
+      // Patient may only cancel their own; staff manage the rest via backend (Phase 5)
+      allow update: if isSignedIn()
+        && ((resource.data.patientUid == request.auth.uid
+             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+             && request.resource.data.status in ['cancelled', 'confirmed'])
+            || isAdmin());
+      allow delete: if isAdmin();
+    }
+
+    // ---------- scannedAppointments (external card records) ----------
+    match /scannedAppointments/{id} {
+      allow read: if isSignedIn()
+        && (resource.data.ownerUid == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() && request.resource.data.ownerUid == request.auth.uid;
+      allow update, delete: if isSignedIn()
+        && (resource.data.ownerUid == request.auth.uid || isAdmin());
+    }
+
+    // ---------- queues (read shared; writes via backend only in Phase 5) ----------
+    match /queues/{id} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();        // Phase 5 moves counter ops to trusted backend
+    }
+
+    // ---------- notifications ----------
+    match /notifications/{id} {
+      allow read: if isSignedIn()
+        && (resource.data.recipientUid == request.auth.uid || isAdmin());
+      allow create: if isAdmin();       // generated by staff/system, not patients
+      allow update: if isSignedIn() && resource.data.recipientUid == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read', 'updatedAt']);
+      allow delete: if isSignedIn()
+        && (resource.data.recipientUid == request.auth.uid || isAdmin());
+    }
+
+    // ---------- hospital maps & navigation locations (read for navigator) ----------
+    match /hospitalMaps/{id} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+    match /navigationLocations/{id} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // ---------- administrators (mirror collection, backend-managed) ----------
+    match /administrators/{uid} {
+      allow read: if isAdmin() || isOwner(uid);
+      allow write: if false;            // only scripts/createAdmin.js (Admin SDK) writes
+    }
+
+    // ---------- default deny ----------
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

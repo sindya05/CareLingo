@@ -1,6 +1,6 @@
 # CareLingo — Development Roadmap
 
-Last updated: Phase 2 complete.
+Last updated: Phase 3 complete.
 
 ## Phase Checklist
 
@@ -27,12 +27,18 @@ Last updated: Phase 2 complete.
 - [x] Responsive layouts (mobile bottom nav, collapsible admin sidebar)
 - [ ] Backend persistence of any portal data (Phase 3+)
 
-### Phase 3 — Authentication, Firebase and database structure ⬜
-- [ ] Firebase project setup and config
-- [ ] Firestore collections: Users, Patients, Caregivers, FamilyLinks, Clinics, Doctors, AppointmentSlots, Appointments, ScannedAppointments, Queues, Notifications, HospitalMaps, NavigationLocations, Administrators
-- [ ] Auth (register/login/logout) for all three roles
-- [ ] Role-based access control + security rules
-- [ ] Input validation and error handling
+### Phase 3 — Authentication, Firebase and database structure ✅
+- [x] Firebase web SDK (client) + Admin SDK (server), env-driven config, graceful demo mode
+- [x] Auth for all roles: patient/caregiver register + login + logout + password reset; separate admin login
+- [x] Persistent sessions (Firebase persistence / local demo session)
+- [x] Protected routes with role checks (patient / caregiver / admin portals)
+- [x] Admin privilege via server-set custom claim; admin login verified through backend ID-token check; no self-registration
+- [x] Firestore schema for all 14 collections (docs/DATABASE.md)
+- [x] Firestore security rules: role immutability, consent-gated caregiver access, admin-only writes, default deny
+- [x] Profile persistence (name, phone, preferred language) with whitelisted client updates
+- [x] Demo seed script (fictional clinic, doctors, slots, map, queue) + createAdmin script
+- [x] Backend verify-admin endpoint + protected-ping endpoint (verifyAuth middleware)
+- [ ] Real-data booking/queue writes (Phase 5)
 
 ### Phase 4 — AI virtual receptionist and voice services ⬜
 - [ ] Verify ILMU AI API availability / languages (do not invent endpoints)

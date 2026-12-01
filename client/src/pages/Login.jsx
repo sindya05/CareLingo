@@ -1,38 +1,96 @@
 import { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { useApp } from '../context/AppContext';
+import { useAuth, ROLES } from '../context/AuthContext';
 import Logo from '../components/Logo';
+import DemoBanner from '../components/DemoBanner';
 
 export default function Login() {
   const navigate = useNavigate();
-  const { setUserName } = useApp();
-  const [mode, setMode] = useState('login');
-  const [form, setForm] = useState({ name: '', phone: '', password: '' });
+  const { login, register, resetPassword, demoMode } = useAuth();
+  const [mode, setMode] = useState('login');   // login | register | reset
+  const [role, setRole] = useState(ROLES.PATIENT);
+  const [form, setForm] = useState({ name: '', email: '', phone: '', password: '' });
   const [error, setError] = useState('');
+  const [info, setInfo] = useState('');
+  const [busy, setBusy] = useState(false);
 
   const update = (k) => (e) => setForm({ ...form, [k]: e.target.value });
 
-  const submit = (e) => {
+  const submit = async (e) => {
     e.preventDefault();
-    if (!form.phone.trim()) return setError('Please enter your phone number.');
+    setError(''); setInfo('');
+    if (!form.email.trim()) return setError('Please enter your email.');
+    if (mode !== 'reset' && form.password.length < 6)
+      return setError('Password must be at least 6 characters.');
     if (mode === 'register' && !form.name.trim()) return setError('Please enter your name.');
-    if (!form.password || form.password.length < 4) return setError('Password must be at least 4 characters.');
-    setError('');
-    if (mode === 'register') setUserName(form.name.trim());
-    navigate('/app');
+
+    setBusy(true);
+    try {
+      if (mode === 'reset') {
+        const msg = await resetPassword(form.email.trim());
+        setInfo(msg);
+      } else if (mode === 'login') {
+        await login({ email: form.email.trim(), password: form.password, expectedRole: role });
+        navigate(role === ROLES.CAREGIVER ? '/family' : '/app');
+      } else {
+        await register({ name: form.name.trim(), email: form.email.trim(), password: form.password, role });
+        navigate(role === ROLES.CAREGIVER ? '/family' : '/app');
+      }
+    } catch (err) {
+      setError(friendlyError(err));
+    } finally {
+      setBusy(false);
+    }
   };
 
+  const friendlyError = (err) => {
+    const code = err?.code || '';
+    if (code.includes('email-already-in-use')) return 'That email is already registered. Try logging in.';
+    if (code.includes('invalid-email')) return 'That email address does not look valid.';
+    if (code.includes('weak-password')) return 'Please choose a stronger password (6+ characters).';
+    if (code.includes('invalid-credential') || code.includes('wrong-password') || code.includes('user-not-found'))
+      return 'Email or password is incorrect.';
+    if (code.includes('too-many-requests')) return 'Too many attempts. Please wait a moment and try again.';
+    return err.message || 'Something went wrong. Please try again.';
+  };
+
+  const title = { login: 'Welcome back', register: 'Create your account', reset: 'Reset your password' }[mode];
+
   return (
-    <div className="page" style={{ maxWidth: 460 }}>
-      <div style={{ textAlign: 'center', marginBottom: '1.6rem' }}>
+    <div className="page" style={{ maxWidth: 480 }}>
+      <div style={{ textAlign: 'center', marginBottom: '1.4rem' }}>
         <Logo size={56} />
-        <h1 style={{ marginTop: '0.8rem' }}>{mode === 'login' ? 'Welcome back' : 'Create your account'}</h1>
+        <h1 style={{ marginTop: '0.8rem' }}>{title}</h1>
         <p style={{ color: 'var(--muted)' }}>
-          {mode === 'login' ? 'Log in to continue.' : 'Register to start using CareLingo.'}
+          {mode === 'reset'
+            ? 'Enter your account email and we will send a reset link.'
+            : 'Patient and Family portals — administrators use a separate login.'}
         </p>
       </div>
 
+      {demoMode && (
+        <DemoBanner>
+          Firebase is not configured yet — you are in <strong>demo mode</strong>. Any details will
+          log you in locally without a real account. Add <code>client/.env</code> to enable real
+          authentication.
+        </DemoBanner>
+      )}
+
       <form className="card" onSubmit={submit}>
+        {mode !== 'reset' && (
+          <div className="field">
+            <label>I am a…</label>
+            <div style={{ display: 'flex', gap: '0.6rem' }}>
+              <button type="button" className={`lang-card ${role === ROLES.PATIENT ? 'selected' : ''}`} style={{ flex: 1, padding: '0.8rem' }} onClick={() => setRole(ROLES.PATIENT)}>
+                👴 Patient
+              </button>
+              <button type="button" className={`lang-card ${role === ROLES.CAREGIVER ? 'selected' : ''}`} style={{ flex: 1, padding: '0.8rem' }} onClick={() => setRole(ROLES.CAREGIVER)}>
+                👨‍👩‍👧 Family member
+              </button>
+            </div>
+          </div>
+        )}
+
         {mode === 'register' && (
           <div className="field">
             <label htmlFor="name">Full name</label>
@@ -40,29 +98,44 @@ export default function Login() {
           </div>
         )}
         <div className="field">
-          <label htmlFor="phone">Phone number</label>
-          <input id="phone" className="input" type="tel" value={form.phone} onChange={update('phone')} placeholder="e.g. 012-345 6789" />
+          <label htmlFor="email">Email</label>
+          <input id="email" className="input" type="email" value={form.email} onChange={update('email')} placeholder="you@example.com" autoComplete="email" />
         </div>
-        <div className="field">
-          <label htmlFor="password">Password</label>
-          <input id="password" className="input" type="password" value={form.password} onChange={update('password')} placeholder="••••••" />
-        </div>
-        {error && <p style={{ color: 'var(--danger)', fontWeight: 600 }}>{error}</p>}
-        <button type="submit" className="btn btn-primary btn-lg" style={{ width: '100%' }}>
-          {mode === 'login' ? 'Log In' : 'Register'}
+        {mode === 'register' && (
+          <div className="field">
+            <label htmlFor="phone">Phone number <span style={{ fontWeight: 400, color: 'var(--muted)' }}>(optional)</span></label>
+            <input id="phone" className="input" type="tel" value={form.phone} onChange={update('phone')} placeholder="012-345 6789" />
+          </div>
+        )}
+        {mode !== 'reset' && (
+          <div className="field">
+            <label htmlFor="password">Password</label>
+            <input id="password" className="input" type="password" value={form.password} onChange={update('password')} placeholder="••••••" autoComplete={mode === 'login' ? 'current-password' : 'new-password'} />
+          </div>
+        )}
+
+        {error && <p style={{ color: 'var(--danger)', fontWeight: 600 }} role="alert">{error}</p>}
+        {info && <p style={{ color: 'var(--ok)', fontWeight: 600 }} role="status">{info}</p>}
+
+        <button type="submit" className="btn btn-primary btn-lg" style={{ width: '100%' }} disabled={busy}>
+          {busy ? 'Please wait…' : mode === 'login' ? 'Log In' : mode === 'register' ? 'Register' : 'Send reset link'}
         </button>
-        <p style={{ textAlign: 'center', marginTop: '1rem' }}>
-          {mode === 'login' ? (
-            <>New here?{' '}<button type="button" className="btn btn-ghost" style={{ padding: '0.4rem 1rem' }} onClick={() => setMode('register')}>Create an account</button></>
-          ) : (
-            <>Already registered?{' '}<button type="button" className="btn btn-ghost" style={{ padding: '0.4rem 1rem' }} onClick={() => setMode('login')}>Log in</button></>
+
+        <p style={{ textAlign: 'center', marginTop: '1rem', display: 'flex', gap: '0.5rem', justifyContent: 'center', flexWrap: 'wrap' }}>
+          {mode !== 'login' && (
+            <button type="button" className="btn btn-ghost" style={{ padding: '0.4rem 1rem' }} onClick={() => { setMode('login'); setError(''); setInfo(''); }}>Log in</button>
+          )}
+          {mode !== 'register' && (
+            <button type="button" className="btn btn-ghost" style={{ padding: '0.4rem 1rem' }} onClick={() => { setMode('register'); setError(''); setInfo(''); }}>Create account</button>
+          )}
+          {mode !== 'reset' && (
+            <button type="button" className="btn btn-ghost" style={{ padding: '0.4rem 1rem' }} onClick={() => { setMode('reset'); setError(''); setInfo(''); }}>Forgot password?</button>
           )}
         </p>
       </form>
 
       <div className="notice" style={{ marginTop: '1.2rem' }}>
-        ℹ️ Demo build — accounts are not saved yet. Firebase Authentication arrives in Phase 3.
-        Family portal: <Link to="/family">/family</Link> · Clinic portal: <Link to="/admin">/admin</Link>
+        🔐 Clinic staff? Use the <Link to="/admin/login">Administrator Login</Link>.
       </div>
     </div>
   );

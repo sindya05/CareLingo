@@ -1,0 +1,86 @@
+# CareLingo Firestore Database Structure (Phase 3)
+
+All documents use Firestore **server timestamps** (`createdAt` / `updatedAt`).
+Roles are stored only in `users/{uid}.role`; admin authority additionally uses the
+custom auth claim `admin: true`, which only the backend can set.
+Every seeded demo document carries `isDemoData: true`.
+
+## Collections
+
+### users/{uid}
+| Field | Type | Notes |
+|---|---|---|
+| name | string | display name |
+| email | string | auth email |
+| role | `"patient" \| "caregiver" \| "admin"` | immutable for clients |
+| preferredLanguage | `"en" \| "ms" \| "ta" \| "zh"` | optional |
+| phone, age | string / number | optional |
+| createdAt / updatedAt | timestamp | |
+
+### patients/{uid}  (id = users/{uid})
+`userId, name, preferredLanguage, phone, age, createdAt`
+Readable by the patient, admins, and approved linked caregivers.
+
+### caregivers/{uid}
+`userId, name, createdAt`
+
+### familyLinks/{caregiverUid_patientUid}
+`caregiverUid, patientUid, status: "pending" | "approved" | "revoked", relationship?, createdAt`
+Only the **patient** may set status (consent gate). Caregivers gain patient
+read access only while status = `approved`.
+
+### clinics/{clinicId}
+`name, address, phone, isDemoData, createdAt`
+
+### doctors/{doctorId}
+`clinicId, name, department, workingDays[], workingHours, active, isDemoData, createdAt`
+
+### appointmentSlots/{doctorId}
+`doctorId, clinicId, slotTimes[], capacityPerSlot, isDemoData, createdAt`
+(Phase 5 will move to per-date slot documents with transactional booking.)
+
+### appointments/{apptId}   *(written from Phase 5)*
+`patientUid, clinicId, doctorId, date (YYYY-MM-DD), time (HH:mm), status: "confirmed" | "cancelled" | "completed", source: "voice" | "manual" | "family", createdAt, updatedAt`
+Create requires `patientUid == auth.uid` and `status == "confirmed"`.
+Duplicate/conflict prevention lands in Phase 5 with backend transactions.
+
+### scannedAppointments/{scanId}
+`ownerUid, hospital, date, time, department, doctor?, imageUrl?, source: "camera" | "upload", isExternalRecord: true, reminder?, createdAt`
+Marked as externally issued records — never CareLingo bookings.
+
+### queues/{clinicId_date}
+`clinicId, date, currentServing, lastNumber, entries[], isDemoData, createdAt`
+Real-time sync via Firestore snapshots (Phase 5). Client writes admin-only.
+
+### notifications/{notifId}
+`recipientUid, type, title, body, read, appointmentRef?, createdAt`
+Created by admins/system; recipients may mark read or delete their own.
+
+### hospitalMaps/{mapId}
+`name, isDemoData, createdAt`
+
+### navigationLocations/{mapId_locationId}
+`mapId, locationId, name, position {x,y,w,h}, connections[], isDemoData, createdAt`
+
+### administrators/{uid}   *(mirror of Auth users with admin claim)*
+`name, email, createdAt` — written **only** by the Admin SDK
+(`server/scripts/createAdmin.js`); client writes are denied.
+
+## Required indexes
+
+Phase 3 queries are single-document / single-collection reads, so no composite
+indexes are required yet. Phase 5 will need (created automatically by the
+Firebase console link when a query first runs):
+
+- `appointments`: composite (patientUid ASC, date ASC)
+- `appointments`: composite (clinicId ASC, date ASC, status ASC)
+- `notifications`: composite (recipientUid ASC, createdAt DESC)
+- `queues`: single-field (clinicId ASC, date DESC) — automatic
+
+## Security model summary
+
+1. Frontend route guards = UX only. Real enforcement = these rules + backend ID-token verification (`server/firebaseAdmin.js`).
+2. Self-registration can create only `patient` or `caregiver` roles; `users` update rules forbid touching `role/uid/email`.
+3. Admin custom claim `admin:true` is set exclusively by `server/scripts/createAdmin.js`.
+4. Caregiver access to patient data requires an `approved` familyLink created by the patient.
+5. Unknown collections are denied by the catch-all rule.

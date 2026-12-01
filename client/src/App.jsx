@@ -1,9 +1,12 @@
 import { HashRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AppProvider } from './context/AppContext';
+import { AuthProvider } from './context/AuthContext';
+import ProtectedRoute from './components/ProtectedRoute';
+import AppShell from './components/AppShell';
+
 import Splash from './pages/Splash';
 import LanguageSelect from './pages/LanguageSelect';
 import Login from './pages/Login';
-import AppShell from './components/AppShell';
 
 import PatientHome from './pages/patient/PatientHome';
 import ReceptionistPage from './pages/patient/ReceptionistPage';
@@ -23,6 +26,7 @@ import FamilyAppointments from './pages/family/FamilyAppointments';
 import FamilyNotifications from './pages/family/FamilyNotifications';
 import FamilyPermissions from './pages/family/FamilyPermissions';
 
+import AdminLogin from './pages/admin/AdminLogin';
 import AdminLayout from './pages/admin/AdminLayout';
 import AdminDashboard from './pages/admin/AdminDashboard';
 import AdminPatients from './pages/admin/AdminPatients';
@@ -34,52 +38,64 @@ import AdminMaps from './pages/admin/AdminMaps';
 import AdminReports from './pages/admin/AdminReports';
 import AdminSettings from './pages/admin/AdminSettings';
 
+/** Wraps patient/family portal pages in the shared shell + route guard. */
+function Portal({ portal, role, children }) {
+  return (
+    <ProtectedRoute role={role}>
+      <AppShell portal={portal}>{children}</AppShell>
+    </ProtectedRoute>
+  );
+}
+
 export default function App() {
   return (
-    <AppProvider>
-      <HashRouter>
-        <Routes>
-          {/* Onboarding */}
-          <Route path="/" element={<Splash />} />
-          <Route path="/language" element={<LanguageSelect />} />
-          <Route path="/login" element={<Login />} />
+    <AuthProvider>
+      <AppProvider>
+        <HashRouter>
+          <Routes>
+            {/* Public */}
+            <Route path="/" element={<Splash />} />
+            <Route path="/language" element={<LanguageSelect />} />
+            <Route path="/login" element={<Login />} />
+            <Route path="/admin/login" element={<AdminLogin />} />
 
-          {/* Patient portal */}
-          <Route path="/app/*" element={<AppShell portal="patient"><PatientHome /></AppShell>} />
-          <Route path="/app/receptionist" element={<AppShell portal="patient"><ReceptionistPage /></AppShell>} />
-          <Route path="/app/book" element={<AppShell portal="patient"><BookingPage /></AppShell>} />
-          <Route path="/app/queue" element={<AppShell portal="patient"><QueuePage /></AppShell>} />
-          <Route path="/app/scan" element={<AppShell portal="patient"><ScannerPage /></AppShell>} />
-          <Route path="/app/navigator" element={<AppShell portal="patient"><NavigatorPage /></AppShell>} />
-          <Route path="/app/appointments" element={<AppShell portal="patient"><AppointmentsPage /></AppShell>} />
-          <Route path="/app/notifications" element={<AppShell portal="patient"><NotificationsPage /></AppShell>} />
-          <Route path="/app/profile" element={<AppShell portal="patient"><ProfilePage /></AppShell>} />
-          <Route path="/app/family" element={<AppShell portal="patient"><FamilyBridgePage /></AppShell>} />
-          <Route path="/app/help" element={<AppShell portal="patient"><HelpPage /></AppShell>} />
+            {/* Patient portal (role: patient) */}
+            <Route path="/app" element={<Portal portal="patient" role="patient"><PatientHome /></Portal>} />
+            <Route path="/app/receptionist" element={<Portal portal="patient" role="patient"><ReceptionistPage /></Portal>} />
+            <Route path="/app/book" element={<Portal portal="patient" role="patient"><BookingPage /></Portal>} />
+            <Route path="/app/queue" element={<Portal portal="patient" role="patient"><QueuePage /></Portal>} />
+            <Route path="/app/scan" element={<Portal portal="patient" role="patient"><ScannerPage /></Portal>} />
+            <Route path="/app/navigator" element={<Portal portal="patient" role="patient"><NavigatorPage /></Portal>} />
+            <Route path="/app/appointments" element={<Portal portal="patient" role="patient"><AppointmentsPage /></Portal>} />
+            <Route path="/app/notifications" element={<Portal portal="patient" role="patient"><NotificationsPage /></Portal>} />
+            <Route path="/app/profile" element={<Portal portal="patient" role="patient"><ProfilePage /></Portal>} />
+            <Route path="/app/family" element={<Portal portal="patient" role="patient"><FamilyBridgePage /></Portal>} />
+            <Route path="/app/help" element={<Portal portal="patient" role="patient"><HelpPage /></Portal>} />
 
-          {/* Family portal */}
-          <Route path="/family" element={<AppShell portal="family"><FamilyDashboard /></AppShell>} />
-          <Route path="/family/patients" element={<AppShell portal="family"><FamilyPatients /></AppShell>} />
-          <Route path="/family/appointments" element={<AppShell portal="family"><FamilyAppointments /></AppShell>} />
-          <Route path="/family/notifications" element={<AppShell portal="family"><FamilyNotifications /></AppShell>} />
-          <Route path="/family/permissions" element={<AppShell portal="family"><FamilyPermissions /></AppShell>} />
+            {/* Family portal (role: caregiver) */}
+            <Route path="/family" element={<Portal portal="family" role="caregiver"><FamilyDashboard /></Portal>} />
+            <Route path="/family/patients" element={<Portal portal="family" role="caregiver"><FamilyPatients /></Portal>} />
+            <Route path="/family/appointments" element={<Portal portal="family" role="caregiver"><FamilyAppointments /></Portal>} />
+            <Route path="/family/notifications" element={<Portal portal="family" role="caregiver"><FamilyNotifications /></Portal>} />
+            <Route path="/family/permissions" element={<Portal portal="family" role="caregiver"><FamilyPermissions /></Portal>} />
 
-          {/* Clinic administration portal */}
-          <Route path="/admin" element={<AdminLayout />}>
-            <Route index element={<AdminDashboard />} />
-            <Route path="patients" element={<AdminPatients />} />
-            <Route path="doctors" element={<AdminDoctors />} />
-            <Route path="appointments" element={<AdminAppointments />} />
-            <Route path="queue" element={<AdminQueue />} />
-            <Route path="schedules" element={<AdminSchedules />} />
-            <Route path="maps" element={<AdminMaps />} />
-            <Route path="reports" element={<AdminReports />} />
-            <Route path="settings" element={<AdminSettings />} />
-          </Route>
+            {/* Clinic administration portal (role: admin, verified via backend) */}
+            <Route path="/admin" element={<ProtectedRoute role="admin"><AdminLayout /></ProtectedRoute>}>
+              <Route index element={<AdminDashboard />} />
+              <Route path="patients" element={<AdminPatients />} />
+              <Route path="doctors" element={<AdminDoctors />} />
+              <Route path="appointments" element={<AdminAppointments />} />
+              <Route path="queue" element={<AdminQueue />} />
+              <Route path="schedules" element={<AdminSchedules />} />
+              <Route path="maps" element={<AdminMaps />} />
+              <Route path="reports" element={<AdminReports />} />
+              <Route path="settings" element={<AdminSettings />} />
+            </Route>
 
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
-      </HashRouter>
-    </AppProvider>
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </HashRouter>
+      </AppProvider>
+    </AuthProvider>
   );
 }

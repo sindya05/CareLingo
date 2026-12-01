@@ -1,6 +1,7 @@
-import { NavLink, Outlet, Link } from 'react-router-dom';
+import { NavLink, Outlet, Link, useNavigate } from 'react-router-dom';
 import Logo from '../../components/Logo';
 import DemoBanner from '../../components/DemoBanner';
+import { useAuth } from '../../context/AuthContext';
 
 const NAV = [
   { to: '/admin', icon: '📊', label: 'Dashboard', end: true },
@@ -15,6 +16,8 @@ const NAV = [
 ];
 
 export default function AdminLayout() {
+  const { user, logout } = useAuth();
+  const navigate = useNavigate();
   return (
     <div className="admin-shell">
       <aside className="admin-sidebar">
@@ -30,9 +33,19 @@ export default function AdminLayout() {
         ))}
       </aside>
       <main className="admin-main">
+        <div className="admin-header" style={{ marginBottom: '0.6rem' }}>
+          <span className="badge">Signed in: {user?.name || user?.email}</span>
+          <button
+            className="btn btn-ghost"
+            style={{ padding: '0.4rem 1rem', minHeight: 42 }}
+            onClick={async () => { await logout(); navigate('/admin/login'); }}
+          >
+            Log out
+          </button>
+        </div>
         <DemoBanner>
-          Clinic Administration Portal — all statistics, patients, doctors, queues and schedules are
-          <strong> clearly labelled demonstration data</strong>. Database integration begins in Phase 3–5.
+          Clinic Administration Portal — statistics, patients, doctors, queues and schedules are
+          <strong> clearly labelled demonstration data</strong>. Firestore-backed data begins in Phase 5.
         </DemoBanner>
         <Outlet />
       </main>
