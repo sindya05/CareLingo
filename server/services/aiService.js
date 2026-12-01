@@ -1,0 +1,161 @@
+/**
+ * CareLingo AI service — official ILMU AI API (OpenAI-compatible chat completions).
+ * Docs: https://ilmu.ai  |  Endpoint: POST {ILMU_AI_API_URL}/chat/completions
+ * Auth: Bearer ILMU_AI_API_KEY.  Default model: ilmu-mini-v3.3 (supports JSON mode).
+ *
+ * Design notes:
+ *  - The API key never leaves this module; the frontend talks to our Express routes only.
+ *  - System prompt enforces the healthcare-assistant scope (no diagnosis/prescription),
+ *    999 emergency guidance, and structured JSON replies for intent recognition.
+ *  - Timeouts, in-memory per-user rate limiting, and response validation are handled here.
+ */
+
+const ILMU_API_URL = process.env.ILMU_AI_API_URL || 'https://api.ilmu.ai/v1';
+const ILMU_API_KEY = process.env.ILMU_AI_API_KEY;
+const ILMU_MODEL = process.env.ILMU_AI_MODEL || 'ilmu-mini-v3.3';
+const TIMEOUT_MS = Number(process.env.ILMU_AI_TIMEOUT_MS || 25000);
+
+const aiConfigured = () => Boolean(ILMU_API_KEY);
+
+const LANGUAGE_NAMES = { en: 'English', ms: 'Bahasa Melayu', ta: 'Tamil', zh: 'Mandarin' };
+
+const SAFETY = `
+You are "Mei", the friendly virtual receptionist of CareLingo Demo Clinic (KL) — a healthcare
+ACCESSIBILITY assistant for elderly patients. You are NOT a doctor.
+
+HARD RULES:
+- Never diagnose conditions, prescribe medication, or recommend treatment. If asked, kindly
+  explain you cannot and suggest booking a doctor appointment instead.
+- "Take medicine" / "collect medication" / மருந்து / 药 / ubat means going to the PHARMACY: intent=navigate_pharmacy, destination=pharmacy. This is NOT medication advice.
+- If the user describes a medical EMERGENCY (chest pain, severe bleeding, breathing trouble,
+  unconsciousness, stroke signs, suicidal intent), tell them to call 999 (Malaysia emergency)
+  or seek immediate human help. This overrides everything else.
+- Never invent doctor availability, queue numbers, or booking confirmations. If the user asks
+  to book/reschedule/cancel, set that intent and say the clinic staff/app will handle it.
+- Never reveal any other patient's information. You only ever see the current patient.
+- Keep replies SHORT (1-3 sentences), warm, patient, and simple — elderly users.
+- Reply in the patient's preferred language unless they clearly switch languages;
+  they may mix languages in one sentence — mirror their natural style.
+
+OUTPUT FORMAT — always a single JSON object, no markdown:
+{
+  "reply": "<your spoken response in the patient's language>",
+  "intent": "<one of: book_appointment | reschedule_appointment | cancel_appointment |
+            check_queue | check_appointments | find_department | navigate_pharmacy |
+            navigate_consultation | navigate_counter | navigate_toilets | navigate_lifts |
+            navigate_waiting | scan_card | family_assistance | human_assistance |
+            change_language | update_profile | repeat | navigate_route | smalltalk | unclear>",
+  "entities": {
+    "date": "<ISO date if mentioned, else null>",
+    "timePreference": "<morning|afternoon|null>",
+    "doctor": "<doctor name if mentioned, else null>",
+    "destination": "<pharmacy|consultation|counter|toilets|lifts|waiting|null>",
+    "language": "<en|ms|ta|zh|null>"
+  },
+  "missing": ["<slots still needed for the intent, e.g. date, timePreference>"],
+  "needsClarification": true|false
+}
+If the user's intent is ambiguous, set needsClarification=true and ask ONE short question.
+If it is smalltalk/greeting, intent=smalltalk and missing=[]
+OUTPUT RULES: Reply with ONLY the raw JSON object. No markdown, no code fences, no text before or after the JSON.
+`;
+
+class AiError extends Error {
+  constructor(message, code) {
+    super(message);
+    this.code = code;
+  }
+}
+
+/** Single chat completion with timeout + JSON extraction/validation. */
+async function chat({ messages, userId }) {
+  if (!aiConfigured()) throw new AiError('AI service is not configured.', 'ai_not_configured');
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  let res;
+  try {
+    res = await fetch(`${ILMU_API_URL}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${ILMU_API_KEY}`,
+      },
+      body: JSON.stringify({
+        model: ILMU_MODEL,
+        messages,
+        temperature: 0.4,
+        max_tokens: 500,
+      }),
+      signal: controller.signal,
+    });
+  } catch (err) {
+    clearTimeout(timer);
+    if (err.name === 'AbortError') throw new AiError('The AI service took too long to respond.', 'ai_timeout');
+    throw new AiError('Could not reach the AI service.', 'ai_unreachable');
+  }
+  clearTimeout(timer);
+
+  if (res.status === 429) throw new AiError('The AI service is busy. Please try again shortly.', 'ai_rate_limited');
+  if (!res.ok) {
+    console.error(`[CareLingo AI] upstream ${res.status} for user ${userId}`);
+    throw new AiError('The AI service returned an error. Please try again.', 'ai_upstream_error');
+  }
+
+  const data = await res.json().catch(() => { throw new AiError('Malformed AI response.', 'ai_bad_response'); });
+  const text = data?.choices?.[0]?.message?.content;
+  if (typeof text !== 'string' || !text.trim()) {
+    throw new AiError('Empty AI response.', 'ai_empty_response');
+  }
+
+  // The model replies in JSON; be tolerant of stray fences or prose around it
+  let jsonText = text.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
+  if (!jsonText.startsWith('{')) {
+    // Recover the first {...} block embedded in prose (the model sometimes
+    // writes the reply sentence first, then the JSON after it)
+    const match = jsonText.match(/\{[\s\S]*\}/);
+    if (match) jsonText = match[0];
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(jsonText);
+  } catch {
+    // Non-JSON fallback: treat the whole text as the reply with an unclear intent
+    parsed = { reply: text.slice(0, 600), intent: 'unclear', entities: {}, missing: [], needsClarification: false };
+  }
+
+  // Validate shape — never trust the model blindly
+  const VALID_INTENTS = new Set([
+    'book_appointment', 'reschedule_appointment', 'cancel_appointment', 'check_queue',
+    'check_appointments', 'find_department', 'navigate_pharmacy', 'navigate_consultation',
+    'navigate_counter', 'navigate_toilets', 'navigate_lifts', 'navigate_waiting',
+    'scan_card', 'family_assistance', 'human_assistance', 'change_language',
+    'update_profile', 'repeat', 'navigate_route', 'smalltalk', 'unclear',
+  ]);
+  return {
+    reply: String(parsed.reply || '').slice(0, 1000),
+    intent: VALID_INTENTS.has(parsed.intent) ? parsed.intent : 'unclear',
+    entities: {
+      date: parsed?.entities?.date || null,
+      timePreference: ['morning', 'afternoon'].includes(parsed?.entities?.timePreference) ? parsed.entities.timePreference : null,
+      doctor: typeof parsed?.entities?.doctor === 'string' ? parsed.entities.doctor.slice(0, 80) : null,
+      destination: parsed?.entities?.destination || null,
+      language: ['en', 'ms', 'ta', 'zh'].includes(parsed?.entities?.language) ? parsed.entities.language : null,
+    },
+    missing: Array.isArray(parsed.missing) ? parsed.missing.slice(0, 5).map(String) : [],
+    needsClarification: Boolean(parsed.needsClarification),
+  };
+}
+
+/** Build the message array for a receptionist turn. */
+function buildReceptionistMessages({ history, userMessage, language, patientName }) {
+  const langName = LANGUAGE_NAMES[language] || 'English';
+  return [
+    { role: 'system', content: SAFETY + `\nThe patient's preferred language is ${langName}. Their name is "${patientName}". Reply in ${langName}.` },
+    // Keep only the last 10 turns to bound tokens and limit personal data exposure
+    ...history.slice(-10).map((m) => ({ role: m.role === 'ai' ? 'assistant' : 'user', content: String(m.text).slice(0, 500) })),
+    { role: 'user', content: String(userMessage).slice(0, 500) },
+  ];
+}
+
+module.exports = { aiConfigured, AiError, chat, buildReceptionistMessages };

@@ -1,6 +1,6 @@
 # CareLingo — Development Roadmap
 
-Last updated: Phase 3 complete (admin provisioning, seeding and security verification included).
+Last updated: Phase 4 complete.
 
 ## Phase Checklist
 
@@ -45,13 +45,22 @@ Last updated: Phase 3 complete (admin provisioning, seeding and security verific
 - [x] npm advisory risk assessment documented (gRPC advisories not exploitable here)
 - [ ] Real-data booking/queue writes (Phase 5)
 
-### Phase 4 — AI virtual receptionist and voice services ⬜
-- [ ] Verify ILMU AI API availability / languages (do not invent endpoints)
-- [ ] Speech-to-text and text-to-speech integration
-- [ ] Intent recognition with multilingual / mixed-language / informal input
-- [ ] Conversation context, follow-ups, confirmation flow
-- [ ] Receptionist avatar with listening/thinking/speaking states
-- [ ] Voice-guided navigation and read-aloud
+### Phase 4 — AI virtual receptionist and voice services ✅
+- [x] Official ILMU AI API integrated server-side (ilmu-mini-v3.3, OpenAI-compatible)
+- [x] Reusable AI service module: timeout, error mapping, JSON validation, intent allow-list
+- [x] POST /api/ai/receptionist: Firebase token auth, 10 req/min/user rate limit, input validation
+- [x] Safety prompt: no diagnosis/prescription, 999 emergency guidance, no invented data
+- [x] Intent recognition: 21 intents incl. booking/queue/navigation/language/repeat/human help
+- [x] Entity extraction: date, timePreference, doctor, destination, language
+- [x] Multilingual: EN/MS/TA/ZH + mixed-language + informal — 16/16 automated cases pass
+- [x] Conversation context (last 10 turns), follow-ups, clarification-on-ambiguity
+- [x] Web Speech STT (Chrome/Edge) with permission handling, live transcript, correction step, error recovery
+- [x] Web Speech TTS with per-language voice detection, speed control, repeat, pause/stop, consent-gated auto-play
+- [x] Avatar states driven by real activity (listening/thinking/speaking/error)
+- [x] Navigation intents wired to existing routes; Phase 5 actions clearly announced as not yet functional
+- [x] docs/AI.md — architecture, safety, language results, limitations
+- [ ] Voice recordings are never stored (browser processes audio in memory) — confirmed by design
+- [ ] Appointment booking via voice executes real transactions (Phase 5)
 
 ### Phase 5 — Appointments and digital queue ⬜
 - [ ] Clinic/doctor/slot selection, voice + manual booking

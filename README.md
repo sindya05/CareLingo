@@ -11,8 +11,8 @@ Built for the ILMUcode Jom Bina Hackathon 2026.
 - **Frontend:** React + Vite (`client/`)
 - **Backend:** Node.js + Express (`server/`)
 - **Database/Auth:** Firebase Authentication + Firestore (Phase 3 — implemented)
-- **AI:** ILMU AI API for intent recognition (Phase 4)
-- **Voice:** Speech-to-text / text-to-speech (Phase 4)
+- **AI:** ILMU AI API — real integration (Phase 4 — implemented, see [docs/AI.md](docs/AI.md))
+- **Voice:** Web Speech API recognition + synthesis (Phase 4 — implemented)
 - **OCR:** appointment card scanning (Phase 6)
 
 ## Project Structure
@@ -79,7 +79,8 @@ See [ROADMAP.md](ROADMAP.md) for the full phase-by-phase checklist.
 - ✅ Phase 1 — Project initialisation and architecture
 - ✅ Phase 2 — Design system and three portal interfaces (patient / family / clinic admin)
 - ✅ Phase 3 — Firebase authentication, Firestore database and role-based security
-- ⬜ Phase 4 — AI virtual receptionist and voice services
+- ✅ Phase 4 — ILMU AI virtual receptionist, multilingual voice and intent recognition
+- ⬜ Phase 5 — Appointments and digital queue
 - ⬜ Phase 4 — AI virtual receptionist and voice services
 - ⬜ Phase 5 — Appointments and digital queue
 - ⬜ Phase 6 — Appointment card scanner
