@@ -93,3 +93,35 @@ See [ROADMAP.md](ROADMAP.md) for the full phase-by-phase checklist.
 - Never commit `.env` files or API keys. All secrets stay server-side.
 - Demonstration data is clearly labelled during development — no fake bookings or simulated AI presented as real.
 - The AI will not diagnose illnesses or prescribe medication.
+
+## Security review (Phase 3)
+
+### npm advisories — assessed, not fixed by downgrade
+
+The client `firebase` package reports 4 high-severity advisories via `@grpc/grpc-js`
+(a Firestore transitive dependency). Both flagged issues concern gRPC **server** behaviour
+(mTLS certificate authorization in `getAuthContext`, and error text forwarded in gRPC
+status messages). CareLingo runs **no gRPC server**: the browser SDK communicates over
+HTTP/WebChannel, and the Express backend only makes outbound calls to Google.
+The only available "fix" is a major downgrade to firebase v9, which would break the SDK
+APIs used throughout the app. **Assessed as not exploitable in this codebase** — revisit
+when Google ships an in-range patch. Run `npm audit --omit=dev` in `client/` to re-check.
+
+### firebase-admin v14 deprecation / migration notes
+
+- `admin.credential.cert()` → `admin.cert()` (top-level export) — handled with a
+  compatibility shim in `server/firebaseAdmin.js`.
+- `admin.auth()` / `admin.firestore()` → `getAuth()` / `getFirestore()` from
+  `firebase-admin/auth` and `firebase-admin/firestore` — used throughout.
+- Google auth library logs: *"The `credentials` option is deprecated. Please use the
+  `auth` object constructor instead."* — emitted inside google-auth-library when the
+  Admin SDK initialises from a service account JSON. Harmless and outside our code;
+  expected to disappear in a future library update. No action taken.
+
+### Credential handling
+
+- Service account JSON lives outside the repository (`C:\Users\user\.secrets\`);
+  the path is referenced via `FIREBASE_SERVICE_ACCOUNT_PATH` in the git-ignored root `.env`.
+- `serviceAccountKey*.json`, `*.pem`, and `client/.env` are git-ignored (verified with
+  `git check-ignore`). Administrator passwords are entered through a masked stdin prompt
+  (`npm run create:admin`) and never stored in files or shell history by this project.

@@ -1,6 +1,6 @@
 # CareLingo — Development Roadmap
 
-Last updated: Phase 3 complete.
+Last updated: Phase 3 complete (admin provisioning, seeding and security verification included).
 
 ## Phase Checklist
 
@@ -38,6 +38,11 @@ Last updated: Phase 3 complete.
 - [x] Profile persistence (name, phone, preferred language) with whitelisted client updates
 - [x] Demo seed script (fictional clinic, doctors, slots, map, queue) + createAdmin script
 - [x] Backend verify-admin endpoint + protected-ping endpoint (verifyAuth middleware)
+- [x] Service account stored outside repo; masked-password admin provisioning (interactive prompt)
+- [x] Admin account created & verified: dashboard access, admin-only sub-pages, patient/family portals blocked
+- [x] Demo data seeded & verified: clinics(1), doctors(4), appointmentSlots(4), hospitalMaps(1), navigationLocations(8), queues(1)
+- [x] firebase-admin v14 migration (cert/getAuth/getFirestore), Vite /api proxy, token force-refresh on claim race
+- [x] npm advisory risk assessment documented (gRPC advisories not exploitable here)
 - [ ] Real-data booking/queue writes (Phase 5)
 
 ### Phase 4 — AI virtual receptionist and voice services ⬜

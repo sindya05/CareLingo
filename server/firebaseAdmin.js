@@ -1,4 +1,7 @@
 const admin = require('firebase-admin');
+// firebase-admin v12+ is modular: Firestore and Auth are separate entry points
+const { getFirestore } = require('firebase-admin/firestore');
+const { getAuth } = require('firebase-admin/auth');
 
 let initialised = false;
 
@@ -18,9 +21,11 @@ function initAdmin() {
     return false;
   }
   try {
-    // require() resolves the JSON file at runtime; the file must never be committed
-    const serviceAccount = require(path);
-    admin.initializeApp({ credential: admin.credential.cert(serviceAccount) });
+    // Read the JSON explicitly — require() caches and mishandles backslash paths
+    const serviceAccount = JSON.parse(require('fs').readFileSync(path, 'utf8'));
+    // firebase-admin v12+ exposes cert() at the top level; older versions via .credential
+    const credential = typeof admin.cert === 'function' ? admin.cert(serviceAccount) : admin.credential.cert(serviceAccount);
+    admin.initializeApp({ credential });
     initialised = true;
     console.log('[CareLingo] Firebase Admin initialised.');
     return true;
@@ -40,17 +45,17 @@ function verifyAuth(requireAdmin = false) {
     const token = header.startsWith('Bearer ') ? header.slice(7) : null;
     if (!token) return res.status(401).json({ error: 'Missing authentication token.' });
     try {
-      const decoded = admin.auth().verifyIdToken(token);
-      const claims = await decoded;
+      const claims = await getAuth().verifyIdToken(token);
       if (requireAdmin && claims.admin !== true) {
         return res.status(403).json({ error: 'Not authorised as clinic administrator.' });
       }
       req.user = claims;
       return next();
     } catch (err) {
+      console.error('[CareLingo] token verification failed:', err.code || err.message);
       return res.status(401).json({ error: 'Invalid or expired token.' });
     }
   };
 }
 
-module.exports = { initAdmin, verifyAuth, admin };
+module.exports = { initAdmin, verifyAuth, admin, getAuth, getFirestore };

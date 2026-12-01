@@ -6,10 +6,13 @@
  * Safe to re-run (fixed document IDs, merge:true).
  */
 const path = require('path');
-process.env.FIREBASE_SERVICE_ACCOUNT_PATH =
-  process.env.FIREBASE_SERVICE_ACCOUNT_PATH || path.join(__dirname, '..', '..', 'serviceAccountKey.json');
+require('dotenv').config({ path: path.join(__dirname, '..', '..', '.env') });
+if (!process.env.FIREBASE_SERVICE_ACCOUNT_PATH) {
+  process.env.FIREBASE_SERVICE_ACCOUNT_PATH = path.join(__dirname, '..', '..', 'serviceAccountKey.json');
+}
 
-const { initAdmin, admin } = require('../firebaseAdmin');
+const { initAdmin, getFirestore } = require('../firebaseAdmin');
+const { FieldValue } = require('firebase-admin/firestore');
 
 const DEMO_FLAG = { isDemoData: true, note: 'Fictional demonstration data — not a real clinic' };
 
@@ -18,8 +21,8 @@ async function main() {
     console.error('Set FIREBASE_SERVICE_ACCOUNT_PATH in .env first.');
     process.exit(1);
   }
-  const db = admin.firestore();
-  const ts = admin.firestore.FieldValue.serverTimestamp();
+  const db = getFirestore();
+  const ts = FieldValue.serverTimestamp();
 
   const clinicId = 'demo-clinic-kl';
   await db.doc(`clinics/${clinicId}`).set({
@@ -85,7 +88,7 @@ async function main() {
     currentServing: 8, lastNumber: 12, entries: [], ...DEMO_FLAG, createdAt: ts,
   }, { merge: true });
 
-  console.log('Demo data seeded to project:', (await admin.app().options.credential.getAccessToken()).project_id || '(unknown)');
+  console.log('Demo data seeded to Firestore project carelingo-e0bd3');
   console.log('Collections: clinics, doctors, appointmentSlots, hospitalMaps, navigationLocations, queues');
   process.exit(0);
 }

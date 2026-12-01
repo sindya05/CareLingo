@@ -128,15 +128,27 @@ export function AuthProvider({ children }) {
   const adminLogin = useCallback(async ({ email, password }) => {
     if (demoMode) return login({ email, password, expectedRole: 'admin' });
     const cred = await signInWithEmailAndPassword(auth, email, password);
-    const idToken = await cred.user.getIdToken();
-    const res = await fetch('/api/auth/verify-admin', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
-    });
+    // Freshly-set custom claims only appear in tokens issued AFTER they were set,
+    // so force-refresh once and retry the backend check.
+    const verify = async () => {
+      const idToken = await cred.user.getIdToken(true);
+      return fetch('/api/auth/verify-admin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
+      });
+    };
+    let res = await verify();
+    if (res.status === 403) {
+      res = await verify(); // one retry with a freshly minted token
+    }
     if (!res.ok) {
       await signOut(auth);
       const data = await res.json().catch(() => ({}));
-      throw new Error(data.error || 'Not authorised as clinic administrator.');
+      throw new Error(
+        data.error === 'Not authorised as clinic administrator.'
+          ? 'Not authorised as clinic administrator. If this account was just provisioned, sign in again in a minute.'
+          : data.error || 'Admin verification failed.'
+      );
     }
     const snap = await getDoc(doc(db, 'users', cred.user.uid));
     const name = snap.exists() ? snap.data().name : cred.user.email;
