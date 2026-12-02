@@ -3,9 +3,22 @@ const { verifyAuth } = require('../firebaseAdmin');
 const { aiRateLimit } = require('../middleware/rateLimit');
 const { chat, buildReceptionistMessages, aiConfigured, AiError } = require('../services/aiService');
 const { dispatch } = require('../services/actionDispatcher');
+const pendingStore = require('../services/pendingActions');
 const { getFirestore } = require('../firebaseAdmin');
 
 const router = express.Router();
+
+const ERROR_MESSAGES = {
+  year_unclear: ['I want to make sure I heard the year correctly — could you tell me the full date, including the year?', 400],
+  slot_taken: ['That time is no longer available. Here are the alternatives.', 409],
+  past_date: ['That date has already passed. Please choose a future date.', 400],
+  invalid_date: ["I couldn't understand that date. Could you say it again, for example 'December 12'?", 400],
+  no_appointment: ["I couldn't find that appointment in your records.", 404],
+  ambiguous_appointment: ['You have more than one appointment — which one do you mean?', 409],
+  duplicate_appointment: ['You already have an appointment at that exact time.', 409],
+  forbidden: ["That appointment doesn't belong to your account.", 403],
+  not_confirmable: ['That appointment is no longer active.', 409],
+};
 
 /** Basic input validation for a receptionist turn. */
 function validateChatBody(body) {
@@ -28,10 +41,8 @@ function validateChatBody(body) {
 
 /**
  * POST /api/ai/receptionist — agentic receptionist turn.
- * 1. Validates input; pulls preferred language from Firestore.
- * 2. Calls ILMU AI with bounded history (+ pending action context).
- * 3. If the intent maps to an action tool, executes it server-side (validated).
- * 4. Returns the model's reply + the structured action result for the UI card.
+ * Pending proposals live in SERVER-side state (pendingActions store) with expiry, nonce and
+ * replay protection — the client echoes only the nonce, never the payload.
  */
 router.post('/receptionist', verifyAuth(false), aiRateLimit, async (req, res) => {
   if (!aiConfigured()) {
@@ -46,7 +57,7 @@ router.post('/receptionist', verifyAuth(false), aiRateLimit, async (req, res) =>
     let patientName = null;
     try {
       const snap = await getFirestore().doc(`users/${uid}`).get();
-      if (snap.exists === true || (typeof snap.exists === "function" ? snap.exists() : snap.exists)) {
+      if (snap.exists === true || (typeof snap.exists === 'function' ? snap.exists() : snap.exists)) {
         patientName = String(snap.data().name || '').slice(0, 80);
         if (!language) language = snap.data().preferredLanguage;
       }
@@ -59,11 +70,9 @@ router.post('/receptionist', verifyAuth(false), aiRateLimit, async (req, res) =>
       role: m.role,
       text: String(m.text).slice(0, 500),
     }));
-    const pendingAction = typeof req.body.pendingAction === 'string' ? req.body.pendingAction.slice(0, 300) : null;
-    // Server-side memory of the proposed booking details (immune to model re-invention)
-    const pendingBooking = (req.body.pendingBooking && typeof req.body.pendingBooking === 'object')
-      ? { date: String(req.body.pendingBooking.date || ''), time: String(req.body.pendingBooking.time || ''), doctors: Array.isArray(req.body.pendingBooking.doctors) ? req.body.pendingBooking.doctors : [] }
-      : null;
+    // Nonce echoed by the client for the confirmation turn; payload stays server-side
+    const clientNonce = typeof req.body.pendingNonce === 'string' ? req.body.pendingNonce.slice(0, 64) : null;
+    const pending = pendingStore.peekPending(uid);
 
     // First model turn: understand intent + entities
     const result = await chat({
@@ -74,90 +83,138 @@ router.post('/receptionist', verifyAuth(false), aiRateLimit, async (req, res) =>
     let entities = result.entities;
     let reply = result.reply;
 
-    // Confirmation detection: pending action exists and patient agrees
+    // Anti-invention date guard: applies to NEW booking dates only. For reschedule/cancel/
+    // check_appointments the date IDENTIFIES an existing appointment (whose original date may
+    // legitimately be in the past), so the year must not be questioned there.
+    const bookingish = ['book_appointment', 'check_availability', 'get_clinics', 'get_doctors', 'smalltalk', 'unclear'].includes(result.intent);
+    if (entities.date && bookingish) {
+      const parsed = require('../services/appointmentTools').parseDateToISO(entities.date);
+      if (parsed?.yearInvented) {
+        const errCard = { action: 'error', code: 'year_unclear', statedYear: parsed.statedYear };
+        return res.json({
+          reply: `I want to make sure I heard the year correctly — did you mean ${parsed.statedYear + 1}? Please tell me the full date including the year.`,
+          intent: result.intent, entities, missing: ['date'], needsClarification: true,
+          action: errCard, pendingNonce: null,
+        });
+      }
+      if (parsed?.iso) entities.date = parsed.iso;
+    } else if (entities.date) {
+      // Identify-mode: normalise format without questioning the year
+      const parsed = require('../services/appointmentTools').parseDateToISO(entities.date);
+      if (parsed?.iso) entities.date = parsed.iso;
+    }
+    if (entities.time === 'morning' && !entities.timePreference) entities.timePreference = 'morning';
+
+    // Confirmation detection: pending proposal exists and patient agrees
     let confirm = entities.confirm === true;
-    if (!confirm && pendingAction && /^(yes|yeah|haa|yep|ok(ay)?|sure|confirm|go ahead|please do|ஆமாம்|ஆமா|हाँ|是|好|对|ya|ha|betul)\b/i.test(message)) {
+    if (!confirm && pending && /^(yes|yeah|haa|yep|ok(ay)?|sure|confirm|go ahead|please do|yes please|that's right|ஆமாம்|ஆமா|हाँ|是|好|对|ya|ha|betul)\b/i.test(message)) {
       confirm = true;
     }
 
-    // Resolve which action to run
     let intent = result.intent;
-    console.log('[CareLingo AI] intent:', intent, '| entities:', JSON.stringify(entities), '| pending:', pendingAction, '| confirm:', confirm);
-    let dispatcherIntent = intent;
-    if (pendingAction === 'booking' && confirm) dispatcherIntent = 'confirm_booking_execute';
-    if (pendingAction === 'cancellation' && confirm) dispatcherIntent = 'cancel_appointment_confirmed';
-    if (pendingAction === 'reschedule' && confirm) dispatcherIntent = 'reschedule_appointment_confirmed';
+    console.log('[CareLingo AI] intent:', intent, '| entities:', JSON.stringify(entities), '| pending:', pending?.type || null, '| confirm:', confirm);
 
+    // Resolve which action to run
     let actionResult = null;
-    // Server-remembered target appointment (bound at proposal time, survives re-invention)
-    const pendingTarget = (req.body.pendingTarget && typeof req.body.pendingTarget === 'object' && req.body.pendingTarget.id)
-      ? { id: String(req.body.pendingTarget.id), reference: String(req.body.pendingTarget.reference || '') }
-      : null;
-    // Server-remembered NEW date/time for a pending reschedule (from confirm_reschedule proposal)
-    const pendingReschedule = (req.body.pendingReschedule && typeof req.body.pendingReschedule === 'object')
-      ? { newDate: String(req.body.pendingReschedule.newDate || ''), newTime: String(req.body.pendingReschedule.newTime || '') }
-      : null;
-    // Fallback: accept the model's date only if it parses to a FUTURE date (anti-invention guard)
-    if ((!pendingReschedule || !pendingReschedule.newDate) && entities.date) {
-      const parsed = require('../services/appointmentTools').parseDateToISO(entities.date);
-      if (parsed) entities.date = parsed; // normalised year, e.g. 2024-12-12 → 2026-12-12
-      else entities.date = null;
-    }
+    let pendingOut = null;
 
-    if (dispatcherIntent === 'confirm_booking_execute') {
-      // Use the SERVER-REMEMBERED proposal (date/time/doctors) — never the model's re-invention
-      const b = pendingBooking || { date: entities.date, time: entities.time, doctors: [] };
-      actionResult = await dispatch({
-        uid, patientName, intent: 'confirm_booking_execute',
-        entities: { ...entities, booking: b }, confirm: true,
-      });
-    } else if (dispatcherIntent === 'cancel_appointment_confirmed' || dispatcherIntent === 'reschedule_appointment_confirmed') {
-      // Bind the confirmation to the EXACT appointment identified at proposal time
-      const tools = require('../services/appointmentTools');
-      let target = null;
-      if (pendingTarget) {
-        const snap = await tools.getAppointmentById(uid, pendingTarget.id);
-        if (snap && snap.patientUid === uid && snap.status === 'confirmed') {
-          target = { id: pendingTarget.id, ...snap };
-        }
-      }
-      if (!target) {
-        const t = await tools.findMyAppointment({ uid, date: entities.date, time: entities.time });
-        if (t.found) target = t.appointment;
-        else {
-          actionResult = {
-            action: 'error',
-            code: t.reason === 'ambiguous' ? 'ambiguous_appointment' : 'no_appointment',
-            candidates: t.candidates || [], requestedDate: t.requestedDate || null,
-          };
-        }
-      }
-      if (target) {
-        // For reschedule confirmation, use the server-remembered NEW date/time (immune to
-        // model re-invention) falling back to the model's entities
-        const newDate = pendingReschedule?.newDate || entities.date;
-        const newTime = pendingReschedule?.newTime || entities.time;
-        actionResult = await dispatch({
-          uid, patientName,
-          intent: dispatcherIntent === 'cancel_appointment_confirmed' ? 'cancel_appointment_confirmed' : 'reschedule_appointment_confirmed',
-          entities: { ...entities, appointmentId: target.id, date: newDate, time: newTime },
-          confirm: true,
+    const isConfirmationTurn = confirm && pending;
+    const confirmedType = isConfirmationTurn ? pending.type : null;
+
+    if (isConfirmationTurn) {
+      // Validate + CONSUME the pending proposal (nonce + expiry + replay protection)
+      const consumed = pendingStore.consumePending(uid, clientNonce);
+      console.log("[CareLingo AI] consume:", JSON.stringify(consumed).slice(0, 200));
+      if (!consumed.ok) {
+        const msgs = {
+          expired: 'That proposal has expired — let us start again. What would you like to do?',
+          nonce_mismatch: 'Something went out of sync with that request. Could you repeat what you would like to do?',
+          none: 'There is nothing pending to confirm.',
+        };
+        return res.json({
+          reply: msgs[consumed.code] || 'That request is no longer valid.',
+          intent, entities, missing: [], needsClarification: true,
+          action: { action: 'error', code: 'proposal_' + consumed.code },
+          pendingNonce: null,
         });
       }
-    } else if (dispatcherIntent !== 'confirm_action') {
-      actionResult = await dispatch({ uid, patientName, intent: dispatcherIntent, entities, confirm });
-    }
+      // Execute the consumed, server-trusted payload — the model cannot alter it
+      if (consumed.type === 'booking') {
+        const b = consumed.payload;
+        const result2 = await require('../services/appointmentTools').bookAppointment({ uid, patientName, date: b.date, time: b.time, doctorId: b.doctorId || null });
+        actionResult = result2.ok
+          ? { action: 'booking_confirmed', appointment: { reference: result2.appointment.reference, clinic: 'CareLingo Demo Clinic (KL)', doctor: result2.appointment.doctorName, department: result2.appointment.department, date: result2.appointment.date, time: result2.appointment.time } }
+          : { action: 'error', code: result2.error, alternatives: result2.alternatives || [] };
+      } else if (consumed.type === 'cancellation') {
+        const t2 = require('../services/appointmentTools');
+        const target = await t2.getAppointmentById(uid, consumed.payload.appointmentId);
+        if (!target || target.status !== 'confirmed') {
+          actionResult = { action: 'error', code: target ? 'not_confirmable' : 'no_appointment' };
+        } else {
+          const r = await t2.cancelAppointment({ uid, appointmentId: consumed.payload.appointmentId });
+          actionResult = r.ok
+            ? { action: 'cancel_done', appointment: { reference: target.reference, date: target.date, time: target.time } }
+            : { action: 'error', code: r.error };
+        }
+      } else if (consumed.type === 'reschedule') {
+        const t2 = require('../services/appointmentTools');
+        const target = await t2.getAppointmentById(uid, consumed.payload.appointmentId);
+        if (!target || target.status !== 'confirmed') {
+          actionResult = { action: 'error', code: target ? 'not_confirmable' : 'no_appointment' };
+        } else {
+          const r = await t2.rescheduleAppointment({ uid, appointmentId: consumed.payload.appointmentId, date: consumed.payload.newDate, time: consumed.payload.newTime });
+          actionResult = r.ok
+            ? { action: 'reschedule_done', appointment: { reference: r.appointment.reference, date: r.appointment.date, time: r.appointment.time, doctor: r.appointment.doctorName, previousDate: r.appointment.previousDate } }
+            : { action: 'error', code: r.error, alternatives: r.alternatives || [] };
+        }
+      }
+    } else {
+      // Normal (non-confirmation) turn: run the intent's tool; proposals create pending state.
+      // If the model signalled confirm_action but no proposal is pending (expired/none), treat
+      // the message as a NEW request so we never fake success for an action that wasn't proposed.
+      const effectiveIntent = intent === 'confirm_action' ? 'book_appointment' : intent;
+      actionResult = await dispatch({ uid, patientName, intent: effectiveIntent, entities, confirm: false });
 
-    // Non-confirmation intents that should still run their tool
-    if (!actionResult) {
-      actionResult = await dispatch({ uid, patientName, intent, entities, confirm: false });
+      // Stage proposals into the pending store (nonce issued here)
+      console.log("[CareLingo AI] staging:", actionResult && actionResult.action);
+      if (actionResult?.action === 'confirm_booking') {
+        const b = actionResult.booking;
+        const issued = pendingStore.createPending(uid, {
+          type: 'booking',
+          payload: { date: b.date, time: b.time, doctorId: b.doctors?.[0]?.id || null },
+        });
+        pendingOut = { nonce: issued.nonce, expiresAt: issued.expiresAt };
+        actionResult.pendingNonce = issued.nonce;
+        actionResult.expiresAt = issued.expiresAt;
+      } else if (actionResult?.action === 'confirm_cancel') {
+        const issued = pendingStore.createPending(uid, {
+          type: 'cancellation',
+          payload: { appointmentId: actionResult.appointment.id },
+        });
+        pendingOut = { nonce: issued.nonce, expiresAt: issued.expiresAt };
+        actionResult.pendingNonce = issued.nonce;
+        actionResult.expiresAt = issued.expiresAt;
+      } else if (actionResult?.action === 'confirm_reschedule') {
+        const issued = pendingStore.createPending(uid, {
+          type: 'reschedule',
+          payload: { appointmentId: actionResult.appointment.id, newDate: actionResult.newDate, newTime: actionResult.newTime },
+        });
+        pendingOut = { nonce: issued.nonce, expiresAt: issued.expiresAt };
+        actionResult.pendingNonce = issued.nonce;
+        actionResult.expiresAt = issued.expiresAt;
+      } else if (actionResult?.action === 'error' && actionResult.code === 'year_unclear') {
+        // Availability check flagged an invented year — ask, don't guess
+        return res.json({
+          reply: `I want to make sure I heard the year correctly — did you mean ${actionResult.statedYear + 1}? Please tell me the full date including the year.`,
+          intent: result.intent, entities, missing: ['date'], needsClarification: true,
+          action: actionResult, pendingNonce: null,
+        });
+      }
     }
 
     // Second model turn: craft the final reply grounded in the real action result
     let finalReply = reply;
-    let actionForClient = null;
-    if (actionResult && actionResult.action !== 'confirm_booking' || (actionResult && actionResult.action === 'confirm_booking')) {
-      // Ask the model to phrase the result naturally (works for both proposal & completion)
+    if (actionResult) {
       try {
         const context = JSON.stringify(actionResult);
         const grounded = await chat({
@@ -172,15 +229,9 @@ router.post('/receptionist', verifyAuth(false), aiRateLimit, async (req, res) =>
         });
         finalReply = grounded.reply || reply;
       } catch {
-        finalReply = reply; // keep the first reply if the second call fails
+        finalReply = reply;
       }
     }
-
-    // Tell the client which pending action to remember (for the next confirmation turn)
-    let pendingActionOut = null;
-    if (actionResult?.action === 'confirm_booking') pendingActionOut = 'booking';
-    if (actionResult?.action === 'confirm_cancel') pendingActionOut = 'cancellation';
-    if (actionResult?.action === 'confirm_reschedule' || actionResult?.action === 'confirm_reschedule_pending') pendingActionOut = 'reschedule';
 
     res.json({
       reply: finalReply,
@@ -189,7 +240,9 @@ router.post('/receptionist', verifyAuth(false), aiRateLimit, async (req, res) =>
       missing: result.missing,
       needsClarification: result.needsClarification,
       action: actionResult,
-      pendingAction: pendingActionOut,
+      pendingAction: pendingOut?.type || null,
+      pendingNonce: pendingOut?.nonce || null,
+      pendingExpiresAt: pendingOut?.expiresAt || null,
     });
   } catch (err) {
     if (err instanceof AiError) {

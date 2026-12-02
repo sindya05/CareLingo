@@ -32,25 +32,25 @@ function parseTimeToHHmm(raw) {
   return null;
 }
 
-/** Parse a natural date ("december 12", "2026-12-12", "tomorrow", "next monday") → YYYY-MM-DD. */
+/** Parse a natural date ("december 12", "2026-12-12", "tomorrow") → { iso, yearInvented }.
+ * yearInvented=true when the source explicitly stated a PAST year — the caller must ask the
+ * patient for clarification instead of silently changing the year. */
 function parseDateToISO(raw) {
   if (!raw) return null;
   const t = String(raw).trim().toLowerCase();
   const today = new Date();
-  if (t === 'today' || t === 'hari ini' || t === 'இன்று' || t === '今天') return iso(today);
-  if (t === 'tomorrow' || t === 'esok' || t === 'நாளை' || t === '明天') { const d = new Date(today); d.setDate(d.getDate() + 1); return iso(d); }
+  if (t === 'today' || t === 'hari ini' || t === 'இன்று' || t === '今天') return { iso: iso(today), yearInvented: false };
+  if (t === 'tomorrow' || t === 'esok' || t === 'நாளை' || t === '明天') { const d = new Date(today); d.setDate(d.getDate() + 1); return { iso: iso(d), yearInvented: false }; }
   let m = t.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (m) {
-    // LLMs sometimes invent a past year ("2024-12-12" for "December 12") — roll it forward
     const [y, mo, d] = [parseInt(m[1], 10), parseInt(m[2], 10) - 1, parseInt(m[3], 10)];
-    let year = y;
-    const cand = new Date(year, mo, d);
-    if (cand < new Date(today.getFullYear(), today.getMonth(), today.getDate())) {
-      year = today.getFullYear();
-      cand.setFullYear(year);
-      if (cand < new Date(today.getFullYear(), today.getMonth(), today.getDate())) year += 1;
+    const stated = new Date(y, mo, d);
+    const todayMid = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+    if (stated < todayMid) {
+      // Explicit past year — never silently change it; report so the AI can ask
+      return { iso: iso(stated), yearInvented: true, statedYear: y };
     }
-    return iso(new Date(year, mo, d));
+    return { iso: t, yearInvented: false };
   }
   m = t.match(/(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s*(\d{1,2})/);
   if (m) {
@@ -59,7 +59,7 @@ function parseDateToISO(raw) {
     const day = parseInt(m[2], 10);
     let year = today.getFullYear();
     if (month < today.getMonth() || (month === today.getMonth() && day < today.getDate())) year += 1;
-    return iso(new Date(year, month, day));
+    return { iso: iso(new Date(year, month, day)), yearInvented: false };
   }
   return null;
 }
@@ -96,9 +96,14 @@ async function getAvailableDoctors(clinicId = DEMO_CLINIC_ID) {
  * (existing confirmed appointment for the same doctor+date+time) is excluded.
  */
 async function checkAppointmentAvailability({ date, time, doctorId = null }) {
-  const isoDate = parseDateToISO(date);
+  const parsedDate = parseDateToISO(date);
+  const isoDate = parsedDate?.iso || null;
   if (!isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) {
     return { error: 'invalid_date' };
+  }
+  if (parsedDate.yearInvented) {
+    // Never silently change an explicitly stated year — ask the patient
+    return { error: 'year_unclear', statedYear: parsedDate.statedYear };
   }
   if (isoDate < iso(new Date())) return { error: 'past_date' };
 
@@ -151,7 +156,9 @@ async function checkAppointmentAvailability({ date, time, doctorId = null }) {
  * preventing double-booking under concurrency. Returns the confirmation or an error.
  */
 async function bookAppointment({ uid, patientName, date, time, doctorId, notes = null }) {
-  const isoDate = parseDateToISO(date);
+  const parsedDate = parseDateToISO(date);
+  const isoDate = parsedDate?.iso || null;
+  if (parsedDate && parsedDate.yearInvented) return { ok: false, error: 'year_unclear', statedYear: parsedDate.statedYear };
   const hhmm = parseTimeToHHmm(time);
   if (!isoDate || !hhmm) return { ok: false, error: 'invalid_date_time' };
   if (isoDate < iso(new Date())) return { ok: false, error: 'past_date' };
@@ -225,16 +232,16 @@ async function getMyAppointments({ uid, includeCancelled = false }) {
 
 /**
  * Find one of the patient's confirmed appointments.
- * Matches against: reference code, ORIGINAL date (pre-reschedule), CURRENT date, or
- * falls back to the earliest upcoming appointment. Returns { found, matchedBy } so the
- * AI can be honest about what it located — never silently substitutes a different one
- * when the patient named a specific date that doesn't match anything.
+ * Matches against: reference code, CURRENT date, ORIGINAL date, or ANY date in the full
+ * reschedule history (intermediate dates from multiple reschedules). Refuses to silently
+ * substitute a different appointment — if a named date matches nothing it says so.
  */
 async function findMyAppointment({ uid, date = null, time = null }) {
   const { upcoming } = await getMyAppointments({ uid });
   if (upcoming.length === 0) return { found: false, reason: 'no_appointments' };
 
-  const isoDate = date ? parseDateToISO(date) : null;
+  const parsed = date ? parseDateToISO(date) : null;
+  const isoDate = parsed?.iso || null;
   const hhmm = time ? parseTimeToHHmm(time) : null;
 
   const byRef = date && /^CL-/i.test(String(date).trim())
@@ -242,23 +249,25 @@ async function findMyAppointment({ uid, date = null, time = null }) {
     : null;
   if (byRef) return { found: true, appointment: byRef, matchedBy: 'reference' };
 
+  // Check all dates an appointment may be known by: current, original, previous, and every
+  // intermediate date in the history[] array from multiple reschedules
+  const allDates = (a) => [a.date, a.originalDate, a.previousDate, ...(a.history || []).map((h) => h.date)].filter(Boolean);
+
   if (isoDate && hhmm) {
     const exact = upcoming.find((a) => a.date === isoDate && a.time === hhmm);
     if (exact) return { found: true, appointment: exact, matchedBy: 'date_time' };
-    const original = upcoming.find((a) => (a.originalDate || a.previousDate) === isoDate);
-    if (original) return { found: true, appointment: original, matchedBy: 'original_date' };
-    // Patient named a specific date+time that matches nothing — do NOT substitute
+    const hist = upcoming.find((a) => allDates(a).includes(isoDate));
+    if (hist) return { found: true, appointment: hist, matchedBy: 'history_date' };
     return { found: false, reason: 'no_match', requestedDate: isoDate, requestedTime: hhmm };
   }
   if (isoDate) {
     const byCurrent = upcoming.find((a) => a.date === isoDate);
     if (byCurrent) return { found: true, appointment: byCurrent, matchedBy: 'date' };
-    const byOriginal = upcoming.find((a) => (a.originalDate || a.previousDate) === isoDate);
-    if (byOriginal) return { found: true, appointment: byOriginal, matchedBy: 'original_date' };
+    const hist = upcoming.find((a) => allDates(a).includes(isoDate));
+    if (hist) return { found: true, appointment: hist, matchedBy: 'history_date' };
     if (upcoming.length === 1) return { found: true, appointment: upcoming[0], matchedBy: 'only_appointment' };
     return { found: false, reason: 'no_match', requestedDate: isoDate };
   }
-  // No date given: if exactly one upcoming, that's unambiguous; otherwise ask which
   if (upcoming.length === 1) return { found: true, appointment: upcoming[0], matchedBy: 'only_appointment' };
   return { found: false, reason: 'ambiguous', candidates: upcoming.slice(0, 4).map((a) => ({ reference: a.reference, date: a.date, time: a.time })) };
 }
@@ -284,7 +293,9 @@ async function cancelAppointment({ uid, appointmentId }) {
 }
 
 async function rescheduleAppointment({ uid, appointmentId, date, time }) {
-  const isoDate = parseDateToISO(date);
+  const parsedDate = parseDateToISO(date);
+  const isoDate = parsedDate?.iso || null;
+  if (parsedDate && parsedDate.yearInvented) return { ok: false, error: 'year_unclear', statedYear: parsedDate.statedYear };
   const hhmm = parseTimeToHHmm(time);
   if (!isoDate || !hhmm) return { ok: false, error: 'invalid_date_time' };
   const ref = db().collection('appointments').doc(appointmentId);

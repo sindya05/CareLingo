@@ -125,15 +125,25 @@ async function dispatch({ uid, patientName, intent, entities, confirm }) {
 
     case 'reschedule_appointment':
     case 'reschedule_appointment_confirmed': {
-      // Confirmed variant: entities.appointmentId binds the exact doc (set at proposal time)
+      // Confirmed variant: entities.appointmentId binds the exact doc (set at proposal time).
+      // Otherwise: the patient's stated date identifies WHICH appointment to change — try
+      // current/original/history dates, then fall back to the single upcoming appointment.
       const t = entities?.appointmentId
         ? { found: true, appointment: { ...(await tools.getAppointmentById(uid, entities.appointmentId) || {}), id: entities.appointmentId } }
-        : await tools.findMyAppointment({ uid, date: null });
+        : await tools.findMyAppointment({ uid, date: entities?.date || null });
       if (!t.found || !t.appointment || !t.appointment.id) {
-        return { action: 'error', code: t.reason === 'ambiguous' ? 'ambiguous_appointment' : 'no_appointment', candidates: t.candidates || [] };
+        // Ambiguity fallback: exactly one upcoming appointment → use it
+        const mine = await tools.getMyAppointments({ uid });
+        if (mine.upcoming.length === 1) {
+          t.found = true;
+          t.appointment = mine.upcoming[0];
+          t.matchedBy = 'only_appointment';
+        } else {
+          return { action: 'error', code: t.reason === 'ambiguous' ? 'ambiguous_appointment' : 'no_appointment', candidates: t.candidates || [] };
+        }
       }
       const target = t.appointment;
-      const isoDate = tools.parseDateToISO(date);
+      const isoDate = tools.parseDateToISO(date)?.iso || null;
       if (!isoDate || !tools.parseTimeToHHmm(time || '')) {
         return { action: 'confirm_reschedule_pending', appointment: { reference: target.reference, date: target.date, time: target.time }, missing: ['date', 'time'] };
       }

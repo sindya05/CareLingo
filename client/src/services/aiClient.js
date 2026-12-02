@@ -37,14 +37,15 @@ export async function aiStatus() {
 
 /**
  * Send one receptionist turn. history: [{role:'ai'|'user', text}]
- * pendingAction: 'booking'|'cancellation'|'reschedule'|null (awaiting confirmation)
- * Returns { reply, intent, entities, action, pendingAction }
+ * pendingNonce: nonce of the server-side pending proposal awaiting confirmation (or null).
+ * The proposal payload lives ONLY on the server — the client echoes just the nonce.
+ * Returns { reply, intent, entities, action, pendingAction, pendingNonce, pendingExpiresAt }
  */
-export async function sendReceptionistMessage({ message, language, history, pendingAction = null, pendingBooking = null, pendingTarget = null }) {
+export async function sendReceptionistMessage({ message, language, history, pendingNonce = null }) {
   const { res } = await authedFetch('/api/ai/receptionist', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ message, language, history, pendingAction, pendingBooking, pendingTarget }),
+    body: JSON.stringify({ message, language, history, pendingNonce }),
   });
   return res.json();
 }
