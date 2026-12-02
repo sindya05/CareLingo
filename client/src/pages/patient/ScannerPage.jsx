@@ -80,7 +80,7 @@ export default function ScannerPage() {
     setExtractError('');
     setPhase('processing');
     try {
-      const result = await extractCard(blob);
+      const result = await extractCard(blob, language || 'en');
       if (!result.foundText) {
         setPhase('capture');
         setExtractError('No readable text found. The photo may be blurry, dark or cropped — please retake the card in good light with all edges visible.');
@@ -89,6 +89,11 @@ export default function ScannerPage() {
       setFields({ ...EMPTY_FIELDS, ...Object.fromEntries(Object.entries(result.fields).filter(([, v]) => v)) });
       setQuality(result);
       setPhase('review');
+      // Automatic spoken summary in the patient's language — elderly patients shouldn't
+      // need to press Listen per field. Fires once extraction succeeds.
+      if (result.spokenSummary) {
+        setTimeout(() => { tts.stop(); tts.speak(result.spokenSummary); }, 600);
+      }
     } catch (err) {
       setPhase('capture');
       const msgs = {

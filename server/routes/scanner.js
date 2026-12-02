@@ -2,6 +2,7 @@ const express = require('express');
 const { verifyAuth, getFirestore } = require('../firebaseAdmin');
 const { aiRateLimit } = require('../middleware/rateLimit');
 const { extractFromImage, MAX_IMAGE_BYTES } = require('../services/visionService');
+const { appointmentSummary } = require('../services/speechText');
 const { FieldValue } = require('firebase-admin/firestore');
 
 const router = express.Router();
@@ -46,7 +47,12 @@ router.post('/extract', verifyAuth(false), aiRateLimit, (req, res) => {
   const mime = String(req.query.mimeType || 'image/jpeg').slice(0, 60);
   if (!mime.startsWith('image/')) return respondError(res, 'unsupported_type');
   extractFromImage({ buffer: audio, mimeType: mime })
-    .then((result) => res.json(result))
+    .then((result) => {
+      // Language-aware spoken summary per requested language (query param ?lang=)
+      const lang = ['en', 'ms', 'ta', 'zh'].includes(req.query.lang) ? req.query.lang : 'en';
+      const spoken = appointmentSummary(result.fields, lang);
+      res.json({ ...result, spokenSummary: spoken, spokenLang: lang });
+    })
     .catch((err) => respondError(res, err.message));
 });
 

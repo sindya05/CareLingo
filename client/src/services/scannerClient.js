@@ -36,11 +36,11 @@ export async function prepareImage(file, maxDim = 1600, quality = 0.85) {
   return new Promise((resolve) => canvas.toBlob((b) => resolve(b), 'image/jpeg', quality));
 }
 
-/** Send image to the vision extraction endpoint. */
-export async function extractCard(blob) {
+/** Send image to the vision extraction endpoint. lang = preferred spoken language. */
+export async function extractCard(blob, lang = 'en') {
   if (!auth?.currentUser) throw new Error('Not signed in.');
   const token = await auth.currentUser.getIdToken();
-  const res = await fetch(`/api/scanner/extract?mimeType=${encodeURIComponent(blob.type || 'image/jpeg')}`, {
+  const res = await fetch(`/api/scanner/extract?mimeType=${encodeURIComponent(blob.type || 'image/jpeg')}&lang=${encodeURIComponent(lang)}`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': blob.type || 'image/jpeg' },
     body: blob,
