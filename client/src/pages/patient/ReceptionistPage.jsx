@@ -293,7 +293,7 @@ export default function ReceptionistPage() {
     <div className="page" style={{ maxWidth: 760 }}>
       <DemoBanner>
         {aiLive === false && <>AI service not configured on the server — replies are unavailable right now.</>}
-        {aiLive && <>🤖 <strong>Live ILMU AI</strong> + <strong>ILMU voice services</strong> (TTS &amp; speech recognition). Appointment bookings/queue numbers become real in Phase 5.</>}
+        {aiLive && <>🤖 <strong>Live ILMU AI</strong> + <strong>ILMU voice services</strong>. Connected to <strong>CareLingo Demo Clinic</strong> — a fictional demonstration clinic, not a real hospital.</>}
         {aiLive === null && <>Checking AI service…</>}
       </DemoBanner>
 
@@ -313,11 +313,26 @@ export default function ReceptionistPage() {
         </div>
       )}
 
-      {(voice.error || tts.lastError) && (
-        <div className="notice" style={{ marginBottom: '1rem', borderColor: '#fecaca', background: '#fef2f2', color: '#b91c1c' }}>
-          🎙️ {voice.error || (tts.lastError === 'speech_out_of_credits' ? 'Voice playback is temporarily unavailable (service out of credits) — text display continues normally.' : 'Voice service issue — using browser fallback or text.')}
-        </div>
-      )}
+      {(voice.error || tts.lastError) && (() => {
+        const ttsMessages = {
+          speech_out_of_credits: 'Voice service is temporarily unavailable (out of credits). Text display continues normally.',
+          audio_autoplay_blocked: 'Your browser blocked audio playback. Please interact with the page and try again.',
+          audio_playback_failed: 'Audio playback failed. Please check your volume settings.',
+          speech_busy: 'Voice service is busy. Please try again in a moment.',
+          speech_upstream_error: 'Voice service had an error. Please try again.',
+          ilmu_unavailable: 'Voice service is using your browser voice instead of the cloud voice.',
+        };
+        const code = tts.lastError;
+        const msg = voice.error || (code && ttsMessages[code]) || 'Voice service issue — using browser fallback or text.';
+        return (
+          <div className="notice" style={{ marginBottom: '1rem', borderColor: '#fecaca', background: '#fef2f2', color: '#b91c1c', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+            <span>🎙️ {msg}</span>
+            <button className="btn btn-ghost" style={{ padding: '0.3rem 0.8rem', minHeight: 36, flexShrink: 0 }} onClick={() => { tts.stop(); tts.speak(lastAiText); }} disabled={!lastAiText}>
+              🔊 Retry
+            </button>
+          </div>
+        );
+      })()}
       {!voice.supported && (
         <div className="notice" style={{ marginBottom: '1rem' }}>
           ℹ️ Voice input is not supported in this browser. Please type your message below — everything also works by text.

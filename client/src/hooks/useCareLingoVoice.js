@@ -41,15 +41,24 @@ export function useCareLingoTts({ language, slow }) {
     const url = await synthesizeSpeech({ text, language: langRef.current, speed: speedRef.current });
     cleanupUrl();
     urlRef.current = url;
-    await new Promise((resolve, reject) => {
-      const audio = new Audio(url);
-      audioRef.current = audio;
-      audio.onended = resolve;
-      audio.onerror = () => reject(new Error('audio_playback_failed'));
-      audio.play().catch(reject);
-    });
-    audioRef.current = null;
-    cleanupUrl();
+    try {
+      await new Promise((resolve, reject) => {
+        const audio = new Audio(url);
+        audioRef.current = audio;
+        audio.onended = resolve;
+        audio.onerror = () => reject(new Error('audio_playback_failed'));
+        audio.play().catch(() => reject(new Error('audio_autoplay_blocked')));
+      });
+    } catch (err) {
+      // Autoplay policy or playback failure — rethrow with a specific code so the caller
+      // can distinguish this from a server failure and try the browser TTS fallback.
+      const code = err.message === 'audio_autoplay_blocked' ? 'audio_autoplay_blocked' : 'audio_playback_failed';
+      const e = new Error(code);
+      throw e;
+    } finally {
+      audioRef.current = null;
+      cleanupUrl();
+    }
   }, []);
 
   const speak = useCallback(async (text, { onEnd } = {}) => {
@@ -75,7 +84,8 @@ export function useCareLingoTts({ language, slow }) {
         ws.speak(text, { lang: langRef.current, rate: speedRef.current, onEnd });
       }
     } catch (err) {
-      if (['speech_out_of_credits', 'speech_busy', 'speech_upstream_error', 'ai_not_configured'].includes(err.code) ||
+      const code = err.code || err.message;
+      if (['audio_autoplay_blocked', 'audio_playback_failed', 'speech_out_of_credits', 'speech_busy', 'speech_upstream_error', 'ai_not_configured'].includes(code) ||
           [402, 502, 503].includes(err.status)) {
         setIlmuAvailable(false);
         setLastError(err.code || 'ilmu_unavailable');
