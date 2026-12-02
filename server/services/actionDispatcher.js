@@ -173,6 +173,21 @@ async function dispatch({ uid, patientName, intent, entities, confirm }) {
       return { action: 'my_appointments', ...mine };
     }
 
+    case 'get_scanned_appointments':
+      return { action: 'scanned_list', scanned: await tools.getMyScannedAppointments({ uid }) };
+
+    case 'read_scanned_appointment': {
+      const t = await tools.findMyScannedAppointment({ uid, date: entities?.date });
+      if (!t.found) return { action: 'error', code: t.reason === 'ambiguous' ? 'ambiguous_scanned' : 'no_scanned' };
+      return { action: 'scanned_read', scanned: t.appointment, matchedBy: t.matchedBy };
+    }
+
+    case 'next_hospital_appointment': {
+      const s = await tools.getMyScannedAppointments({ uid });
+      const next = s.upcoming[0] || null;
+      return { action: 'scanned_read', scanned: next, matchedBy: next ? 'next' : 'none' };
+    }
+
     case 'check_queue':
       return { action: 'queue_status', queue: await tools.getQueueStatus({ uid }) };
 

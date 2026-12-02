@@ -13,6 +13,7 @@ import ReceptionistPage from './pages/patient/ReceptionistPage';
 import BookingPage from './pages/patient/BookingPage';
 import QueuePage from './pages/patient/QueuePage';
 import ScannerPage from './pages/patient/ScannerPage';
+import ScannedAppointmentHistory from './pages/patient/ScannedAppointmentHistory';
 import NavigatorPage from './pages/patient/NavigatorPage';
 import AppointmentsPage from './pages/patient/AppointmentsPage';
 import NotificationsPage from './pages/patient/NotificationsPage';
@@ -65,6 +66,7 @@ export default function App() {
             <Route path="/app/book" element={<Portal portal="patient" role="patient"><BookingPage /></Portal>} />
             <Route path="/app/queue" element={<Portal portal="patient" role="patient"><QueuePage /></Portal>} />
             <Route path="/app/scan" element={<Portal portal="patient" role="patient"><ScannerPage /></Portal>} />
+            <Route path="/app/scan/history" element={<Portal portal="patient" role="patient"><ScannedAppointmentHistory /></Portal>} />
             <Route path="/app/navigator" element={<Portal portal="patient" role="patient"><NavigatorPage /></Portal>} />
             <Route path="/app/appointments" element={<Portal portal="patient" role="patient"><AppointmentsPage /></Portal>} />
             <Route path="/app/notifications" element={<Portal portal="patient" role="patient"><NotificationsPage /></Portal>} />

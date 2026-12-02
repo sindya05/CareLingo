@@ -165,6 +165,8 @@ export default function ReceptionistPage() {
     if (intent === 'change_language' && entities.language) { setLanguage(entities.language); return true; }
     if (intent === 'repeat') { setTimeout(() => repeatLast(), 400); return true; }
     if (NAV_TARGETS[intent]) { navigate(NAV_TARGETS[intent]); return true; }
+    if (intent === 'get_scanned_appointments' || intent === 'read_scanned_appointment' || intent === 'next_hospital_appointment') return false; // handled by action card
+    if (intent === 'remind_scanned_appointment') { navigate('/app/scan/history'); return true; }
     if (intent === 'navigate_route' && entities.destination) { navigate('/app/navigator'); return true; }
     if (intent.startsWith('navigate_')) { navigate('/app/navigator'); return true; }
     // Actionable intents (booking/cancel/reschedule/queue/check-in) run in-chat via the

@@ -89,7 +89,7 @@ async function chat({ messages, userId }) {
     'check_queue', 'check_in', 'patients_ahead', 'check_appointments', 'get_clinics', 'get_doctors',
     'check_availability', 'find_department', 'navigate_pharmacy', 'navigate_consultation',
     'navigate_counter', 'navigate_toilets', 'navigate_lifts', 'navigate_waiting',
-    'scan_card', 'family_assistance', 'human_assistance', 'change_language',
+    'scan_card', 'read_scanned_appointment', 'get_scanned_appointments', 'next_hospital_appointment', 'remind_scanned_appointment', 'family_assistance', 'human_assistance', 'change_language',
     'update_profile', 'repeat', 'navigate_route', 'smalltalk', 'unclear',
   ]);
   return {

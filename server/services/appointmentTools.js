@@ -377,6 +377,37 @@ async function getPatientsAhead({ uid }) {
   return status;
 }
 
+/** Scanned external appointment cards belonging to this patient. */
+async function getMyScannedAppointments({ uid }) {
+  const snap = await db().collection('scannedAppointments')
+    .where('ownerUid', '==', uid)
+    .get();
+  const today = iso(new Date());
+  const rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
+    .filter((a) => a.status !== 'deleted');
+  return {
+    upcoming: rows.filter((a) => (a.confirmedDateIso || a.date || '') >= today)
+      .sort((a, b) => (a.confirmedDateIso || a.date || '').localeCompare(b.confirmedDateIso || b.date || '')),
+    past: rows.filter((a) => (a.confirmedDateIso || a.date || '') < today),
+  };
+}
+
+async function findMyScannedAppointment({ uid, date = null }) {
+  const { upcoming } = await getMyScannedAppointments({ uid });
+  if (upcoming.length === 0) return { found: false, reason: 'no_scanned' };
+  const parsed = date ? parseDateToISO(date) : null;
+  const isoDate = parsed?.iso || null;
+  const allDates = (a) => [a.confirmedDateIso, a.date, a.originalDate].filter(Boolean);
+  if (isoDate) {
+    const hit = upcoming.find((a) => allDates(a).includes(isoDate));
+    if (hit) return { found: true, appointment: hit, matchedBy: 'date' };
+    if (upcoming.length === 1) return { found: true, appointment: upcoming[0], matchedBy: 'only_record' };
+    return { found: false, reason: 'no_match' };
+  }
+  if (upcoming.length === 1) return { found: true, appointment: upcoming[0], matchedBy: 'only_record' };
+  return { found: false, reason: 'ambiguous', candidates: upcoming.slice(0, 4).map((a) => ({ hospital: a.hospitalName, date: a.confirmedDateIso || a.date })) };
+}
+
 module.exports = {
   getAppointmentById,
   parseTimeToHHmm, parseDateToISO,

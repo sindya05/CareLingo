@@ -5,6 +5,7 @@ require('dotenv').config();
 const { initAdmin, verifyAuth } = require('./firebaseAdmin');
 const aiRoutes = require('./routes/ai');
 const speechRoutes = require('./routes/speech');
+const scannerRoutes = require('./routes/scanner');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -55,6 +56,24 @@ app.use('/api/ai', (req, res, next) => {
     next();
   }
 }, speechRoutes);
+
+// Scanner endpoints — /extract takes raw image body like /transcribe
+app.use('/api/scanner', (req, res, next) => {
+  if (req.path === '/extract') {
+    const chunks = [];
+    let size = 0;
+    let aborted = false;
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > 10 * 1024 * 1024) { aborted = true; res.status(400).json({ error: 'Image too large (max 8 MB after limits).', code: 'image_too_large' }); req.destroy(); return; }
+      chunks.push(c);
+    });
+    req.on('end', () => { if (!aborted) { req.rawBody = Buffer.concat(chunks); next(); } });
+    req.on('error', () => {});
+  } else {
+    next();
+  }
+}, scannerRoutes);
 
 // Example of a generic protected endpoint for later phases
 app.get('/api/protected/ping', verifyAuth(false), (req, res) => {
