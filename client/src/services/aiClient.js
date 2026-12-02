@@ -39,7 +39,7 @@ export async function aiStatus() {
  * Send one receptionist turn. history: [{role:'ai'|'user', text}]
  * pendingNonce: nonce of the server-side pending proposal awaiting confirmation (or null).
  * The proposal payload lives ONLY on the server — the client echoes just the nonce.
- * Returns { reply, intent, entities, action, pendingAction, pendingNonce, pendingExpiresAt }
+ * Returns { reply, intent, entities, action, pendingAction, pendingNonce, pendingExpiresAt, replyLanguage }
  */
 export async function sendReceptionistMessage({ message, language, history, pendingNonce = null }) {
   const { res } = await authedFetch('/api/ai/receptionist', {

@@ -200,16 +200,17 @@ Firestore is the single source of truth: the receptionist, My Appointments page,
 ## Voice-first conversation mode (Phase 5 hardening)
 
 - **Auto-speak is ON by default**: every AI reply is spoken automatically — greetings, clarifications, availability, booking proposals, confirmations, results, queue status, scanned card details, errors. No "Listen" press needed after each response.
+- **Audio unlock**: the "Enable Voice Assistant" button plays a short silent audio within the user gesture to unlock browser audio playback for subsequent async-initiated audio (bypassing autoplay policy).
 - **Continuous conversation mode**: after the AI finishes speaking, the microphone resumes listening automatically after a 1.2 s gap (so the AI's own voice is never recorded). A "Stop conversation" button ends the loop.
 - **Barge-in**: tapping the mic while the AI is speaking stops playback and starts recording.
 - **Mute control**: "Voice replies: ON/MUTED" toggles speech while keeping text visible.
 - **Avatar states** synced to real activity: Ready, Listening, Understanding, Checking information, Doing it for you, Speaking, Error/retry.
+- **TTS language**: the backend returns `replyLanguage` (the patient's preferred language from Firestore) and the frontend uses it for speech, so replies are always spoken in the correct language.
+- **Audio Diagnostic Panel**: five tests (browser tone, direct ILMU TTS, authenticated backend, browser TTS, async playback) with specific error names and messages — accessible from "Having audio problems?" link.
 
 ## Limitations
 
-- Appointment booking, reschedule and cancellation are **announced as Phase 5 features** —
-  the assistant navigates to the demo pages and explicitly says nothing has been booked.
-- Queue numbers remain demo data until Phase 5.
 - Tamil speech *input* is unreliable on all available services (see Tamil strategy above).
 - The rate limiter is in-memory per server instance (adequate for demo; Phase 9 can persist it).
+- Audible voice quality on physical devices requires human verification (TTS audio generation is verified; speaker output is not).
 - Conversation history lives in React state only — refreshing the page clears it.

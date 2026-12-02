@@ -6,6 +6,7 @@ import { useApp, LANGUAGES } from '../../context/AppContext';
 import { useAuth } from '../../context/AuthContext';
 import { useCareLingoTts, useVoiceInput } from '../../hooks/useCareLingoVoice';
 import { sendReceptionistMessage, aiStatus } from '../../services/aiClient';
+import AudioDiagnostic from '../../components/AudioDiagnostic';
 
 /** Route targets for NON-actionable intents only (actionable ones run in-chat). */
 const NAV_TARGETS = {
@@ -36,6 +37,8 @@ export default function ReceptionistPage() {
   const [lastAiText, setLastAiText] = useState('');
   const [pendingTranscript, setPendingTranscript] = useState(''); // awaiting correction/confirm
   const [voiceConsent, setVoiceConsent] = useState(() => sessionStorage.getItem('cl_voice_consent') === 'yes');
+  const [voiceActivated, setVoiceActivated] = useState(() => sessionStorage.getItem('cl_voice_activated') === 'yes');
+  const [showDiagnostics, setShowDiagnostics] = useState(false);
   const logRef = useRef(null);
   const historyRef = useRef([]);
   const busyRef = useRef(false);
@@ -175,9 +178,9 @@ export default function ReceptionistPage() {
     return false;
   };
 
-  const speakReply = (text) => {
+  const speakReply = (text, lang) => {
     if (autoSpeak && tts) {
-      tts.speak(text); // 'speaking' state syncs via tts.speaking effect
+      tts.speak(text, { lang: lang || language || 'en' }); // spoken in the reply's language
     } else {
       setState('idle');
     }
@@ -216,7 +219,7 @@ export default function ReceptionistPage() {
       // references, dates, statuses), even when the intent navigates. The spoken result is
       // the primary channel for elderly users.
       if (performing) setState('performing');
-      speakReply(result.reply);
+      speakReply(result.reply, result.replyLanguage);
     } catch (err) {
       setState('error');
       addMessage('ai', `⚠️ ${err.message || 'Something went wrong. Please try again.'}`);
@@ -239,6 +242,21 @@ export default function ReceptionistPage() {
   const grantVoiceConsent = () => {
     sessionStorage.setItem('cl_voice_consent', 'yes');
     setVoiceConsent(true);
+  };
+
+  // ---- Voice activation: play a short welcome message within the user gesture ----
+  // This unlocks browser audio playback for subsequent async-initiated audio.
+  const activateVoice = async () => {
+    grantVoiceConsent();
+    tts.unlockAudio();
+    try {
+      await tts.speak('Hello! I am your CareLingo voice assistant. How can I help you today?');
+      sessionStorage.setItem('cl_voice_activated', 'yes');
+      setVoiceActivated(true);
+    } catch (err) {
+      // If playback fails, show the diagnostic panel so the patient can find the exact issue
+      setShowDiagnostics(true);
+    }
   };
 
   // ---- Continuous conversation mode: mic resumes after every spoken reply ----
@@ -297,21 +315,52 @@ export default function ReceptionistPage() {
         {aiLive === null && <>Checking AI service…</>}
       </DemoBanner>
 
-      {/* Voice privacy consent — required once per session before any recording */}
+      {/* Voice privacy consent + activation — required once per session */}
       {!voiceConsent && (
         <div className="card" style={{ marginBottom: '1.2rem' }}>
-          <h3>🎤 Allow voice features?</h3>
+          <h3>🎤 Enable Voice Assistant</h3>
           <p style={{ color: 'var(--muted)', fontSize: '0.98rem' }}>
-            When you use the microphone, your recording is sent securely to our speech service
-            (ILMU AI) to convert it to text. Recordings are <strong>never stored</strong> by CareLingo
-            and are processed only in memory. You can also type your message instead.
+            Tap the button below to activate voice. I will speak to you and listen to your voice.
+            Your recordings are <strong>never stored</strong>. You can also type your message instead.
           </p>
-          <div style={{ display: 'flex', gap: '0.8rem', flexWrap: 'wrap' }}>
-            <button className="btn btn-primary" onClick={grantVoiceConsent}>✅ Allow voice</button>
-            <button className="btn btn-ghost" onClick={() => setNotice('Voice features stay off. You can type below — everything works by text too.')}>Not now</button>
+          <button
+            className="btn btn-primary btn-lg"
+            style={{ width: '100%', fontSize: '1.2rem' }}
+            onClick={activateVoice}
+          >
+            🔊 Enable Voice Assistant
+          </button>
+          <div style={{ marginTop: '0.6rem' }}>
+            <button className="btn btn-ghost" onClick={() => { grantVoiceConsent(); setShowDiagnostics(true); }}>
+              🔧 Having audio problems? Run diagnostics
+            </button>
           </div>
         </div>
       )}
+
+      {/* Voice activated confirmation — shows the patient that speech works */}
+      {voiceConsent && !voiceActivated && (
+        <div className="card" style={{ marginBottom: '1.2rem' }}>
+          <h3>🔊 Test voice playback</h3>
+          <p style={{ color: 'var(--muted)', fontSize: '0.98rem' }}>
+            Tap the button to hear a short test message. This confirms your device can play the AI's voice.
+          </p>
+          <button
+            className="btn btn-primary btn-lg"
+            style={{ width: '100%', fontSize: '1.2rem' }}
+            onClick={activateVoice}
+          >
+            🔊 Test voice playback
+          </button>
+          <div style={{ marginTop: '0.6rem' }}>
+            <button className="btn btn-ghost" onClick={() => setShowDiagnostics(true)}>
+              🔧 Audio not working? Run diagnostics
+            </button>
+          </div>
+        </div>
+      )}
+
+      {showDiagnostics && <AudioDiagnostic language={language || 'en'} onClose={() => setShowDiagnostics(false)} />}
 
       {(voice.error || tts.lastError) && (() => {
         const ttsMessages = {

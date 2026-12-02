@@ -350,6 +350,7 @@ router.post('/receptionist', verifyAuth(false), aiRateLimit, async (req, res) =>
       pendingAction: pendingOut?.type || null,
       pendingNonce: pendingOut?.nonce || null,
       pendingExpiresAt: pendingOut?.expiresAt || null,
+      replyLanguage: language,
     });
   } catch (err) {
     if (err instanceof AiError) {

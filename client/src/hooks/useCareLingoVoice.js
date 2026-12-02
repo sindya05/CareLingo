@@ -18,6 +18,21 @@ export function useCareLingoTts({ language, slow }) {
   const langRef = useRef(language);
   langRef.current = language;
 
+  // ---- Audio playback unlock ----
+  // Browsers block audio.play() unless the page has a user-activated context. A short
+  // silent audio is played during the user's "Enable Voice Assistant" tap to unlock
+  // playback for all subsequent async-initiated audio.
+  const unlockedRef = useRef(false);
+  const unlockAudio = useCallback(() => {
+    if (unlockedRef.current) return;
+    try {
+      const audio = new Audio('data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=');
+      audio.volume = 0.01;
+      const p = audio.play();
+      if (p) p.then(() => { unlockedRef.current = true; audio.pause(); }).catch(() => {});
+    } catch { /* noop */ }
+  }, []);
+
   const cleanupUrl = () => {
     if (urlRef.current) { URL.revokeObjectURL(urlRef.current); urlRef.current = null; }
   };
@@ -116,7 +131,7 @@ export function useCareLingoTts({ language, slow }) {
   // after any render, stopping audio that just started.
   useEffect(() => () => { if (audioRef.current) { audioRef.current.pause(); audioRef.current = null; } cleanupUrl(); }, []);
 
-  return { speaking, stop: stopAll, pause, resume, speak, ilmuAvailable, lastError, webSpeech };
+  return { speaking, stop: stopAll, pause, resume, speak, ilmuAvailable, lastError, webSpeech, unlockAudio, ttsProvider: ilmuAvailable ? 'ILMU' : 'browser' };
 }
 
 /** Web Speech synthesis wrapper (fallback path). */
