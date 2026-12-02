@@ -65,7 +65,7 @@ Open **http://localhost:5173** in your browser.
 | Portal | URL | Notes |
 |---|---|---|
 | Patient | `http://localhost:5173/#/` | Splash → language → login → home. Bottom-nav for mobile. |
-| Family | `http://localhost:5173/#/family` | Caregiver dashboard demo. |
+| Family | `http://localhost:5173/#/family` | Real caregiver portal (Phase 7) — link by invitation code, manage appointments, queue, help requests. |
 | Clinic Admin | `http://localhost:5173/#/admin` | Sidebar dashboard with demo statistics. |
 
 All portal data is **clearly labelled demonstration data** — the AI replies are scripted,
@@ -81,11 +81,8 @@ See [ROADMAP.md](ROADMAP.md) for the full phase-by-phase checklist.
 - ✅ Phase 3 — Firebase authentication, Firestore database and role-based security
 - ✅ Phase 4 — ILMU AI virtual receptionist, multilingual voice and intent recognition
 - ✅ Phase 5 — Agentic conversational booking, appointments and digital queue (Firestore)
-- ⬜ Phase 6 — Appointment card scanner
-- ⬜ Phase 4 — AI virtual receptionist and voice services
-- ⬜ Phase 5 — Appointments and digital queue
-- ⬜ Phase 6 — Appointment card scanner
-- ⬜ Phase 7 — Family Bridge
+- ✅ Phase 6 — Appointment card scanner (ILMU Vision)
+- ✅ Phase 7 — Family Bridge (consent-first caregiver linking, docs/FAMILY_BRIDGE.md)
 - ⬜ Phase 8 — Hospital Voice Navigator
 - ⬜ Phase 9 — Clinic admin, notifications, security
 - ⬜ Phase 10 — Testing, GitHub, deployment

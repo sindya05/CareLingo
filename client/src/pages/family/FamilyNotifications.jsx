@@ -1,28 +1,87 @@
+import { useEffect, useState } from 'react';
+import { useAuth } from '../../context/AuthContext';
 import DemoBanner from '../../components/DemoBanner';
+import { db, firebaseReady } from '../../firebase/config';
+import {
+  collection, query, where, orderBy, onSnapshot, updateDoc, doc, serverTimestamp,
+} from 'firebase/firestore';
 
-const DEMO_NOTIFICATIONS = [
-  { id: 1, icon: '🔢', title: 'Queue nearly called', body: 'Aunty Mei Ling is #12; serving #8 at Demo Clinic KL. (demo)', time: '15 min ago', unread: true },
-  { id: 2, icon: '✅', title: 'Appointment completed', body: 'Uncle Rama\'s visit on 3 Nov is marked completed. (demo)', time: '3 days ago', unread: false },
-  { id: 3, icon: '🙋', title: 'Assistance request', body: 'Aunty Mei Ling requested human assistance. (demo)', time: 'Yesterday', unread: true },
-];
+const ICONS = {
+  appointment_booked_by_family: '📅',
+  appointment_rescheduled_by_family: '🔄',
+  appointment_cancelled_by_family: '✖',
+  assistance_request: '🙋',
+  family_link_approved: '👨‍👩‍👧',
+  family_link_revoked: '🚫',
+  queue_update: '🔢',
+};
+
+function timeAgo(ts) {
+  if (!ts?.seconds) return '';
+  const s = Math.floor(Date.now() / 1000 - ts.seconds);
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} hr ago`;
+  return `${Math.floor(s / 86400)} d ago`;
+}
 
 export default function FamilyNotifications() {
+  const { user } = useAuth();
+  const [items, setItems] = useState([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    if (!firebaseReady || !user?.uid) { setLoading(false); return; }
+    const q = query(
+      collection(db, 'notifications'),
+      where('recipientUid', '==', user.uid),
+      orderBy('createdAt', 'desc')
+    );
+    const unsub = onSnapshot(q, (snap) => {
+      setItems(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      setLoading(false);
+    }, () => setLoading(false));
+    return unsub;
+  }, [user?.uid]);
+
+  const markAll = async () => {
+    const unread = items.filter((n) => !n.read);
+    for (const n of unread) {
+      try { await updateDoc(doc(db, 'notifications', n.id), { read: true, updatedAt: serverTimestamp() }); } catch { /* skip */ }
+    }
+  };
+
+  const unread = items.filter((n) => !n.read).length;
+
   return (
     <div className="page" style={{ maxWidth: 640 }}>
-      <div className="page-title"><span style={{ fontSize: '1.8rem' }}>🔔</span><h1>Notifications</h1></div>
-      <DemoBanner>Demonstration notifications. Live updates arrive in Phase 9.</DemoBanner>
+      <div className="page-title">
+        <span style={{ fontSize: '1.8rem' }}>🔔</span><h1>Notifications</h1>
+        <button className="btn btn-ghost" style={{ marginLeft: 'auto', minHeight: 44 }} onClick={markAll} disabled={!unread}>
+          Mark all read
+        </button>
+      </div>
+
+      {loading && <div className="card empty-state">⏳ Loading…</div>}
+      {!loading && items.length === 0 && (
+        <div className="card empty-state"><div className="big">🔕</div><p>No notifications yet.</p></div>
+      )}
       <div className="grid" style={{ gap: '0.8rem' }}>
-        {DEMO_NOTIFICATIONS.map((n) => (
-          <div className="list-item" key={n.id} style={{ borderLeft: n.unread ? '4px solid var(--blue-500)' : '4px solid transparent' }}>
-            <span className="icon">{n.icon}</span>
+        {items.map((n) => (
+          <div className="list-item" key={n.id} style={{ borderLeft: !n.read ? '4px solid var(--blue-500)' : '4px solid transparent' }}>
+            <span className="icon">{ICONS[n.type] || '🔔'}</span>
             <div className="body">
-              <div className="title">{n.title} {n.unread && <span className="badge badge-ok">new</span>}</div>
+              <div className="title">{n.title} {!n.read && <span className="badge badge-ok">new</span>}</div>
               <div className="sub">{n.body}</div>
             </div>
-            <span style={{ color: 'var(--muted)', fontSize: '0.85rem', whiteSpace: 'nowrap' }}>{n.time}</span>
+            <span style={{ color: 'var(--muted)', fontSize: '0.85rem', whiteSpace: 'nowrap' }}>{timeAgo(n.createdAt)}</span>
           </div>
         ))}
       </div>
+
+      <DemoBanner>
+        Live notifications from the patient's care activity — bookings, reschedules, queue alerts and help requests.
+      </DemoBanner>
     </div>
   );
 }

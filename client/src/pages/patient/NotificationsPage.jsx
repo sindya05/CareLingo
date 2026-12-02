@@ -1,17 +1,55 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useAuth } from '../../context/AuthContext';
 import DemoBanner from '../../components/DemoBanner';
+import { db, firebaseReady } from '../../firebase/config';
+import {
+  collection, query, where, orderBy, onSnapshot, updateDoc, doc, serverTimestamp,
+} from 'firebase/firestore';
 
-const DEMO_NOTIFICATIONS = [
-  { id: 1, icon: '📅', title: 'Appointment confirmed', body: 'Dr. Aisyah Tan — Wed, 10 Dec at 09:30 (demo)', time: '2 min ago', unread: true },
-  { id: 2, icon: '🔢', title: 'Queue update', body: 'Now serving number 8. You are number 12. (demo)', time: '18 min ago', unread: true },
-  { id: 3, icon: '👨‍👩‍👧', title: 'Family member connected', body: 'Sarah (daughter) can now view your appointments. (demo)', time: '1 hour ago', unread: false },
-];
+const ICONS = {
+  appointment_booked_by_family: '👨‍👩‍👧',
+  appointment_rescheduled_by_family: '👨‍👩‍👧',
+  appointment_cancelled_by_family: '👨‍👩‍👧',
+  family_link_approved: '👨‍👩‍👧',
+  family_link_revoked: '🚫',
+  queue_update: '🔢',
+};
+
+function timeAgo(ts) {
+  if (!ts?.seconds) return '';
+  const s = Math.floor(Date.now() / 1000 - ts.seconds);
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} hr ago`;
+  return `${Math.floor(s / 86400)} d ago`;
+}
 
 export default function NotificationsPage() {
-  const [items, setItems] = useState(DEMO_NOTIFICATIONS);
-  const unread = items.filter((n) => n.unread).length;
+  const { user } = useAuth();
+  const [items, setItems] = useState([]);
+  const [loading, setLoading] = useState(true);
 
-  const markAll = () => setItems(items.map((n) => ({ ...n, unread: false })));
+  useEffect(() => {
+    if (!firebaseReady || !user?.uid) { setLoading(false); return; }
+    const q = query(
+      collection(db, 'notifications'),
+      where('recipientUid', '==', user.uid),
+      orderBy('createdAt', 'desc')
+    );
+    const unsub = onSnapshot(q, (snap) => {
+      setItems(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      setLoading(false);
+    }, () => setLoading(false));
+    return unsub;
+  }, [user?.uid]);
+
+  const markAll = async () => {
+    for (const n of items.filter((n) => !n.read)) {
+      try { await updateDoc(doc(db, 'notifications', n.id), { read: true, updatedAt: serverTimestamp() }); } catch { /* skip */ }
+    }
+  };
+
+  const unread = items.filter((n) => !n.read).length;
 
   return (
     <div className="page" style={{ maxWidth: 640 }}>
@@ -21,24 +59,27 @@ export default function NotificationsPage() {
           Mark all read
         </button>
       </div>
-      <DemoBanner>Demonstration notifications. Real-time ones from Firestore arrive in Phase 9.</DemoBanner>
 
-      {items.length === 0 ? (
-        <div className="card empty-state"><div className="big">🔕</div><p>No notifications.</p></div>
-      ) : (
-        <div className="grid" style={{ gap: '0.8rem' }}>
-          {items.map((n) => (
-            <div className="list-item" key={n.id} style={{ borderLeft: n.unread ? '4px solid var(--blue-500)' : '4px solid transparent' }}>
-              <span className="icon">{n.icon}</span>
-              <div className="body">
-                <div className="title">{n.title} {n.unread && <span className="badge badge-ok">new</span>}</div>
-                <div className="sub">{n.body}</div>
-              </div>
-              <span style={{ color: 'var(--muted)', fontSize: '0.85rem', whiteSpace: 'nowrap' }}>{n.time}</span>
-            </div>
-          ))}
-        </div>
+      {loading && <div className="card empty-state">⏳ Loading…</div>}
+      {!loading && items.length === 0 && (
+        <div className="card empty-state"><div className="big">🔕</div><p>No notifications yet.</p></div>
       )}
+      <div className="grid" style={{ gap: '0.8rem' }}>
+        {items.map((n) => (
+          <div className="list-item" key={n.id} style={{ borderLeft: !n.read ? '4px solid var(--blue-500)' : '4px solid transparent' }}>
+            <span className="icon">{ICONS[n.type] || '🔔'}</span>
+            <div className="body">
+              <div className="title">{n.title} {!n.read && <span className="badge badge-ok">new</span>}</div>
+              <div className="sub">{n.body}</div>
+            </div>
+            <span style={{ color: 'var(--muted)', fontSize: '0.85rem', whiteSpace: 'nowrap' }}>{timeAgo(n.createdAt)}</span>
+          </div>
+        ))}
+      </div>
+
+      <DemoBanner>
+        Live notifications — family activity, queue updates and reminders appear here.
+      </DemoBanner>
     </div>
   );
 }

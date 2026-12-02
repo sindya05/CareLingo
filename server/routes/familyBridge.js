@@ -1,0 +1,131 @@
+const express = require('express');
+const { verifyAuth } = require('../firebaseAdmin');
+const { aiRateLimit } = require('../middleware/rateLimit');
+const fb = require('../services/familyBridgeTools');
+
+const router = express.Router();
+
+function respondError(res, code, message) {
+  const statusMap = {
+    forbidden: 403, not_found: 404, permission_denied: 403,
+    no_active_link: 403, invitation_not_found: 404, invitation_already_used: 409,
+    invitation_invalid: 400, invitation_expired: 400, link_already_exists: 409,
+    cannot_link_self: 400, invalid_relationship: 400, invalid_status: 400,
+    invalid_type: 400, permission_denied: 403,
+  };
+  return res.status(statusMap[code] || 400).json({ error: message || code, code });
+}
+
+// ---- Patient: invitation management ----
+router.post('/invitations', verifyAuth(false), aiRateLimit, async (req, res) => {
+  const r = await fb.createFamilyInvitation({ uid: req.user.uid });
+  res.json(r);
+});
+
+router.get('/links', verifyAuth(false), async (req, res) => {
+  const links = await fb.getFamilyLinksForPatient({ uid: req.user.uid });
+  res.json({ links });
+});
+
+router.put('/links/:id/status', verifyAuth(false), async (req, res) => {
+  const { status } = req.body || {};
+  const r = await fb.updateFamilyLinkStatus({ uid: req.user.uid, linkId: req.params.id, status });
+  if (!r.ok) return respondError(res, r.error);
+  res.json(r);
+});
+
+router.put('/links/:id/permissions', verifyAuth(false), async (req, res) => {
+  const r = await fb.updateFamilyPermissions({ uid: req.user.uid, linkId: req.params.id, permissions: req.body?.permissions });
+  if (!r.ok) return respondError(res, r.error);
+  res.json(r);
+});
+
+// ---- Caregiver: link + authorised access ----
+
+// Slot catalogue for the caregiver booking picker (any signed-in user; the actual
+// booking still requires an active link with the book_appointments permission)
+router.get('/availability', verifyAuth(false), async (req, res) => {
+  const { date } = req.query;
+  try {
+    const tools = require('../services/appointmentTools');
+    const availability = await tools.checkAppointmentAvailability({ date });
+    if (availability.error) return respondError(res, availability.error);
+    res.json(availability);
+  } catch (e) {
+    respondError(res, 'availability_failed', e.message);
+  }
+});
+
+router.post('/redeem', verifyAuth(false), aiRateLimit, async (req, res) => {
+  const { code, relationship } = req.body || {};
+  const r = await fb.redeemFamilyInvitation({ uid: req.user.uid, code, relationship });
+  if (!r.ok) return respondError(res, r.error);
+  res.json(r);
+});
+
+router.get('/patients', verifyAuth(false), async (req, res) => {
+  const patients = await fb.getLinkedPatients({ uid: req.user.uid });
+  res.json({ patients });
+});
+
+router.get('/patients/:patientUid/appointments', verifyAuth(false), async (req, res) => {
+  const r = await fb.getPatientAppointments({ caregiverUid: req.user.uid, patientUid: req.params.patientUid });
+  if (!r.ok && r.error) return respondError(res, r.error);
+  res.json(r);
+});
+
+router.post('/patients/:patientUid/book', verifyAuth(false), aiRateLimit, async (req, res) => {
+  const { date, time, doctorId, patientName } = req.body || {};
+  const r = await fb.bookForPatient({ caregiverUid: req.user.uid, patientUid: req.params.patientUid, date, time, doctorId, patientName });
+  if (!r.ok) return respondError(res, r.error);
+  res.json(r);
+});
+
+router.put('/patients/:patientUid/appointments/:appointmentId/reschedule', verifyAuth(false), aiRateLimit, async (req, res) => {
+  const { date, time } = req.body || {};
+  const r = await fb.reschedulePatientAppointment({ caregiverUid: req.user.uid, patientUid: req.params.patientUid, appointmentId: req.params.appointmentId, date, time });
+  if (!r.ok) return respondError(res, r.error);
+  res.json(r);
+});
+
+router.delete('/patients/:patientUid/appointments/:appointmentId', verifyAuth(false), async (req, res) => {
+  const r = await fb.cancelPatientAppointment({ caregiverUid: req.user.uid, patientUid: req.params.patientUid, appointmentId: req.params.appointmentId });
+  if (!r.ok) return respondError(res, r.error);
+  res.json(r);
+});
+
+router.get('/patients/:patientUid/queue', verifyAuth(false), async (req, res) => {
+  const r = await fb.getPatientQueueStatus({ caregiverUid: req.user.uid, patientUid: req.params.patientUid });
+  if (!r.ok && r.error) return respondError(res, r.error);
+  res.json(r);
+});
+
+router.get('/patients/:patientUid/scanned', verifyAuth(false), async (req, res) => {
+  const r = await fb.getPatientScannedAppointments({ caregiverUid: req.user.uid, patientUid: req.params.patientUid });
+  if (!r.ok && r.error) return respondError(res, r.error);
+  res.json(r);
+});
+
+// ---- Assistance requests ----
+router.post('/assistance', verifyAuth(false), aiRateLimit, async (req, res) => {
+  const { type, message, caregiverUid } = req.body || {};
+  const r = await fb.createAssistanceRequest({ uid: req.user.uid, type, message, caregiverUid });
+  if (!r.ok) return respondError(res, r.error);
+  res.json(r);
+});
+
+router.get('/assistance', verifyAuth(false), async (req, res) => {
+  const role = req.query.role === 'caregiver' ? 'caregiver' : 'patient';
+  const requests = await fb.getAssistanceRequests({ uid: req.user.uid, role });
+  res.json({ requests });
+});
+
+router.put('/assistance/:id/status', verifyAuth(false), async (req, res) => {
+  const { status } = req.body || {};
+  const role = req.query.role === 'caregiver' ? 'caregiver' : 'patient';
+  const r = await fb.updateAssistanceRequest({ uid: req.user.uid, requestId: req.params.id, status, role });
+  if (!r.ok) return respondError(res, r.error);
+  res.json(r);
+});
+
+module.exports = router;

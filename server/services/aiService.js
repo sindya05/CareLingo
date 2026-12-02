@@ -89,7 +89,7 @@ async function chat({ messages, userId }) {
     'check_queue', 'check_in', 'patients_ahead', 'check_appointments', 'get_clinics', 'get_doctors',
     'check_availability', 'find_department', 'navigate_pharmacy', 'navigate_consultation',
     'navigate_counter', 'navigate_toilets', 'navigate_lifts', 'navigate_waiting',
-    'scan_card', 'read_scanned_appointment', 'get_scanned_appointments', 'next_hospital_appointment', 'remind_scanned_appointment', 'family_assistance', 'human_assistance', 'change_language',
+    'scan_card', 'read_scanned_appointment', 'get_scanned_appointments', 'next_hospital_appointment', 'remind_scanned_appointment', 'family_assistance', 'get_family_members', 'human_assistance', 'change_language',
     'update_profile', 'repeat', 'navigate_route', 'smalltalk', 'unclear',
   ]);
   return {
@@ -102,6 +102,7 @@ async function chat({ messages, userId }) {
       doctor: typeof parsed?.entities?.doctor === 'string' ? parsed.entities.doctor.slice(0, 80) : null,
       destination: parsed?.entities?.destination || null,
       language: ['en', 'ms', 'ta', 'zh'].includes(parsed?.entities?.language) ? parsed.entities.language : null,
+      assistanceType: ['book_appointment', 'understand_card', 'manage_visit', 'transportation', 'contact_me'].includes(parsed?.entities?.assistanceType) ? parsed.entities.assistanceType : null,
       confirm: parsed?.entities?.confirm === true || parsed?.entities?.confirm === 'true',
     },
     missing: Array.isArray(parsed.missing) ? parsed.missing.slice(0, 5).map(String) : [],
@@ -173,7 +174,7 @@ OUTPUT FORMAT — always a single JSON object, no markdown:
             check_queue | check_in | patients_ahead | check_appointments | get_clinics | get_doctors |
             check_availability | find_department | navigate_pharmacy | navigate_consultation |
             navigate_counter | navigate_toilets | navigate_lifts | navigate_waiting |
-            scan_card | family_assistance | human_assistance | change_language | update_profile |
+            scan_card | family_assistance | get_family_members | human_assistance | change_language | update_profile |
             repeat | navigate_route | smalltalk | unclear>",
   "entities": {
     "date": "<ISO date (YYYY-MM-DD) or natural text like 'december 12'/'tomorrow' if mentioned, else null>",
@@ -182,6 +183,7 @@ OUTPUT FORMAT — always a single JSON object, no markdown:
     "doctor": "<doctor name if mentioned, else null>",
     "destination": "<pharmacy|consultation|counter|toilets|lifts|waiting|null>",
     "language": "<en|ms|ta|zh|null>",
+    "assistanceType": "<book_appointment|understand_card|manage_visit|transportation|contact_me|null>",
     "confirm": "<true only when the patient explicitly confirms a pending proposal, else null>"
   },
   "missing": ["<what is still needed for the intent, e.g. date, time>"],
@@ -194,6 +196,11 @@ RULES:
 - confirm_action: ONLY when a pending proposal exists AND the patient clearly agrees.
 - If the user's intent is ambiguous, set needsClarification=true and ask ONE short question.
 - If it is smalltalk/greeting, intent=smalltalk and missing=[].
+- FAMILY: if the patient asks what their family can see/do, intent=get_family_members.
+  If the patient asks you to tell/notify their family they need help (booking, transport,
+  understanding a card, or to be contacted), intent=family_assistance and set
+  assistanceType to the closest match (or null). Never promise the family has been
+  informed yourself — the backend sends the request and the result confirms it.
 OUTPUT RULES: Reply with ONLY the raw JSON object. No markdown, no code fences, no text
 before or after the JSON.
 `;

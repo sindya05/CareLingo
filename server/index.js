@@ -6,6 +6,7 @@ const { initAdmin, verifyAuth } = require('./firebaseAdmin');
 const aiRoutes = require('./routes/ai');
 const speechRoutes = require('./routes/speech');
 const scannerRoutes = require('./routes/scanner');
+const familyBridgeRoutes = require('./routes/familyBridge');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -74,6 +75,9 @@ app.use('/api/scanner', (req, res, next) => {
     next();
   }
 }, scannerRoutes);
+
+// Family Bridge endpoints
+app.use('/api/family', familyBridgeRoutes);
 
 // Example of a generic protected endpoint for later phases
 app.get('/api/protected/ping', verifyAuth(false), (req, res) => {

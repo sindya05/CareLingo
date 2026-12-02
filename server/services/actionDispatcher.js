@@ -10,6 +10,7 @@
  *   confirm flag detected → bookAppointment executes → real confirmation returned.
  */
 const tools = require('./appointmentTools');
+const fb = require('./familyBridgeTools');
 const { DEMO_CLINIC_ID } = tools;
 
 const DEMO_CLINIC_NAME = 'CareLingo Demo Clinic (KL)';
@@ -200,6 +201,30 @@ async function dispatch({ uid, patientName, intent, entities, confirm }) {
 
     case 'patients_ahead':
       return { action: 'queue_status', queue: await tools.getPatientsAhead({ uid }) };
+
+    // ---- Family Bridge (patient voice interface) ----
+    case 'get_family_members': {
+      const links = await fb.getFamilyLinksForPatient({ uid });
+      const active = links.filter((l) => l.status === 'active');
+      return { action: 'family_list', family: active.map((l) => ({ name: l.caregiverName, relationship: l.relationship, permissions: Object.keys(l.permissions || {}).filter((k) => l.permissions[k]) })), pendingCount: links.filter((l) => l.status === 'pending').length };
+    }
+
+    case 'family_assistance': {
+      // Patient asks the AI to send a help request to their family
+      const type = ['book_appointment', 'understand_card', 'manage_visit', 'transportation', 'contact_me'].includes(entities?.assistanceType)
+        ? entities.assistanceType
+        : 'other';
+      const r = await fb.createAssistanceRequest({ uid, type, message: null });
+      if (!r.ok) return { action: 'error', code: r.error };
+      const links = await fb.getFamilyLinksForPatient({ uid });
+      const names = links.filter((l) => l.status === 'active').map((l) => l.caregiverName).filter(Boolean);
+      return {
+        action: 'family_assistance_sent',
+        assistanceType: type,
+        familyCount: names.length,
+        familyNames: names.slice(0, 3),
+      };
+    }
 
     default:
       return null; // no tool for this intent

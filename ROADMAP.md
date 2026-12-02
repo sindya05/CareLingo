@@ -1,6 +1,6 @@
 # CareLingo — Development Roadmap
 
-Last updated: Phase 4 complete.
+Last updated: Phase 7 complete.
 
 ## Phase Checklist
 
@@ -76,16 +76,17 @@ Last updated: Phase 4 complete.
 - [x] MyAppointments + Queue pages read live Firestore (onSnapshot)
 - [x] E2E verified live: booking proposal → confirmation (CL-W75MQR), appointments list, check-in, queue status, cancel with confirmation — via API + browser UI
 
-### Phase 6 — Appointment card scanner ⬜
-- [ ] Camera capture / upload
-- [ ] OCR extraction (hospital, date/time, department, doctor)
-- [ ] Uncertain-field highlighting, manual correction, confirmation
-- [ ] Read aloud, reminders, scanned card history
-
-### Phase 7 — Family Bridge ⬜
-- [ ] Caregiver registration + patient linking with consent
-- [ ] Family dashboard, remote booking, queue monitoring
-- [ ] Assistance requests, access revocation
+### Phase 7 — Family Bridge ✅
+- [x] Consent-first linking: patient-generated single-use invitation codes (8 chars, 15-min expiry, transaction-validated redemption)
+- [x] Patient approval gate: caregiver sees nothing until the patient approves; only the patient can approve/reject/revoke
+- [x] Granular permission model (11 permissions) granted by the patient per caregiver; enforced server-side on every request
+- [x] Caregiver portal: link patient by code, dashboard of linked patients, appointments view, remote booking with live availability, reschedule, cancel, queue monitoring — all ownership/permission-checked
+- [x] Assistance request lifecycle (6 types): pending → acknowledged → in_progress → completed; patient voice path ("tell my family I need help") via family_assistance + get_family_members AI intents
+- [x] Audit trail (familyActivityLogs, backend-only) + patient notifications on every caregiver action; bookings marked bookingSource=family_bridge
+- [x] Firestore rules: client writes to familyLinks/familyInvitations/assistanceRequests/familyActivityLogs fully denied (backend-only), reads restricted to parties
+- [x] Live patient & caregiver notification pages (real-time Firestore onSnapshot)
+- [x] E2E suite: 31/31 checks passed against real Firebase (throwaway accounts, auto-cleaned) — server/scripts/testFamilyBridge.js; docs/FAMILY_BRIDGE.md
+- [ ] Browser push notifications (Phase 9)
 
 ### Phase 8 — Hospital Voice Navigator ⬜
 - [ ] Demo hospital floor plan with interconnected locations

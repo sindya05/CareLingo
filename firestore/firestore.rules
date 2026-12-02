@@ -26,8 +26,9 @@ service cloud.firestore {
     }
     // A caregiver with an APPROVED link to the given patient uid
     function isLinkedCaregiver(patientUid) {
+      // 'active' is the consent-granted status written by the backend (Phase 7)
       return isSignedIn() && request.auth.uid != patientUid && exists(/databases/$(database)/documents/familyLinks/$(request.auth.uid + '_' + patientUid))
-        && get(/databases/$(database)/documents/familyLinks/$(request.auth.uid + '_' + patientUid)).data.status == 'approved';
+        && get(/databases/$(database)/documents/familyLinks/$(request.auth.uid + '_' + patientUid)).data.status == 'active';
     }
 
     // ---------- users ----------
@@ -36,7 +37,7 @@ service cloud.firestore {
       // an approved caregiver may read the patient's basic user info.
       allow read: if isOwner(uid) || isAdmin()
         || (isSignedIn() && exists(/databases/$(database)/documents/familyLinks/$(request.auth.uid + '_' + uid))
-            && get(/databases/$(database)/documents/familyLinks/$(request.auth.uid + '_' + uid)).data.status == 'approved');
+            && get(/databases/$(database)/documents/familyLinks/$(request.auth.uid + '_' + uid)).data.status == 'active');
       // Create: only self-signup, role limited to patient/caregiver, name required
       allow create: if isOwner(uid)
         && request.resource.data.role in ['patient', 'caregiver']
@@ -73,25 +74,43 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // ---------- familyLinks (id: caregiverUid_patientUid) ----------
+    // ---------- familyLinks ----------
     match /familyLinks/{linkId} {
-      // id encodes both parties
-      function caregiverPart() { return linkId.split('_')[0]; }
-      function patientPart() { return linkId.split('_')[1]; }
-      function isParty() { return isSignedIn() && (request.auth.uid == caregiverPart() || request.auth.uid == patientPart()); }
+      function isParty() { return isSignedIn() && (request.auth.uid == resource.data.patientUid || request.auth.uid == resource.data.caregiverUid); }
 
       // Both parties and admins can see the link status
-      allow read: if isAdmin() || isParty();
-      // Patient creates the invite with status 'pending'; caregiver never self-approves
-      allow create: if isSignedIn() && request.auth.uid == patientPart()
-        && request.resource.data.caregiverUid == caregiverPart()
-        && request.resource.data.patientUid == patientPart()
-        && request.resource.data.status == 'pending';
-      // ONLY the patient may change status (grant/revoke consent)
-      allow update: if isSignedIn() && request.auth.uid == patientPart()
-        && request.resource.data.status in ['pending', 'approved', 'revoked'];
-      // Patient or caregiver may remove the link
-      allow delete: if isParty() || isAdmin();
+      allow read: if isAdmin() || (isSignedIn() && (resource.data.patientUid == request.auth.uid || resource.data.caregiverUid == request.auth.uid));
+      // Only the backend creates links (caregiver redeems invitation via server);
+      // clients cannot create family links directly.
+      allow create: if false;
+      // Only the backend updates link status (patient approves via server endpoint).
+      // The patient may update permissions through the server endpoint.
+      allow update: if false;
+      // Patient or admin may remove the link
+      allow delete: if isAdmin() || (isSignedIn() && resource.data.patientUid == request.auth.uid);
+    }
+
+    // ---------- familyInvitations (single-use codes) ----------
+    match /familyInvitations/{invId} {
+      // Only the patient who created it can see their invitation
+      allow read: if isSignedIn() && resource.data.patientUid == request.auth.uid;
+      // Only the backend creates/updates invitations
+      allow write: if false;
+    }
+
+    // ---------- assistanceRequests ----------
+    match /assistanceRequests/{reqId} {
+      function isPatient() { return isSignedIn() && resource.data.patientUid == request.auth.uid; }
+      function isRecipient() { return isSignedIn() && request.auth.uid in resource.data.recipients; }
+
+      allow read: if isAdmin() || isPatient() || isRecipient();
+      // Only the backend creates/updates assistance requests
+      allow write: if false;
+    }
+
+    // ---------- familyActivityLogs (audit trail) ----------
+    match /familyActivityLogs/{logId} {
+      allow read, write: if false; // backend only
     }
 
     // ---------- appointmentSlots / doctors / clinics (public demo catalogue) ----------
