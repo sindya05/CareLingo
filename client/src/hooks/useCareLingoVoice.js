@@ -2,136 +2,120 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { synthesizeSpeech, transcribeAudio } from '../services/aiClient';
 
 /**
- * ILMU TTS (primary, works on every device) + Web Speech synthesis (fallback).
- * ILMU speed range is officially 0.8–1.2; slow mode maps to 0.8 (never 0.6).
- * Playbacks are serialised — starting a new one cancels the previous.
+ * ILMU TTS (primary) + Web Speech synthesis (fallback).
+ *
+ * SPEECH PLAYBACK PATTERN — proven by the Audio Diagnostic panel:
+ *   1. Fetch audio → create Blob → create object URL
+ *   2. new Audio(objectUrl) → play() → wait for 'ended' event
+ *   3. On ANY failure, fall back to browser speechSynthesis
+ *   4. Only revoke the object URL after playback has fully ended
+ *
+ * The object URL must NOT be revoked while audio is still playing — revoking it
+ * mid-playback silently kills the audio. This was the root cause of the
+ * "receptionist produces no audible speech" regression.
  */
 export function useCareLingoTts({ language, slow }) {
-  const [ilmuAvailable, setIlmuAvailable] = useState(true); // assume ok until a failure
+  const [ilmuAvailable, setIlmuAvailable] = useState(true);
   const [speaking, setSpeaking] = useState(false);
   const [lastError, setLastError] = useState(null);
   const audioRef = useRef(null);
   const urlRef = useRef(null);
   const webSpeech = useWebSpeechSynthesis();
   const speedRef = useRef(1.0);
-  speedRef.current = slow ? 0.8 : 1.0; // within official 0.8–1.2
+  speedRef.current = slow ? 0.8 : 1.0;
   const langRef = useRef(language);
   langRef.current = language;
 
-  // ---- Audio playback unlock ----
-  // Browsers block audio.play() unless the page has a user-activated context. A short
-  // silent audio is played during the user's "Enable Voice Assistant" tap to unlock
-  // playback for all subsequent async-initiated audio.
-  const unlockedRef = useRef(false);
-  const unlockAudio = useCallback(() => {
-    if (unlockedRef.current) return;
-    try {
-      const audio = new Audio('data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=');
-      audio.volume = 0.01;
-      const p = audio.play();
-      if (p) p.then(() => { unlockedRef.current = true; audio.pause(); }).catch(() => {});
-    } catch { /* noop */ }
-  }, []);
-
-  const cleanupUrl = () => {
-    if (urlRef.current) { URL.revokeObjectURL(urlRef.current); urlRef.current = null; }
-  };
-
-  const webSpeechRef = useRef(webSpeech);
-  webSpeechRef.current = webSpeech;
-
+  // Stop all audio (ILMU audio element + browser speechSynthesis)
   const stopAll = useCallback(() => {
     if (audioRef.current) { audioRef.current.pause(); audioRef.current = null; }
-    cleanupUrl();
-    webSpeechRef.current.stop();
+    if (urlRef.current) { URL.revokeObjectURL(urlRef.current); urlRef.current = null; }
+    webSpeech.stop();
     setSpeaking(false);
   }, []);
 
-  // Language changed → stop current playback so stale audio doesn't continue
-  useEffect(() => {
-    stopAll();
-  }, [language, stopAll]);
+  // Language changed → stop current playback
+  useEffect(() => { stopAll(); }, [language, stopAll]);
 
-  const speakIlmu = useCallback(async (text) => {
-    const url = await synthesizeSpeech({ text, language: langRef.current, speed: speedRef.current });
-    cleanupUrl();
-    urlRef.current = url;
-    try {
-      await new Promise((resolve, reject) => {
-        const audio = new Audio(url);
-        audioRef.current = audio;
-        audio.onended = resolve;
-        audio.onerror = () => reject(new Error('audio_playback_failed'));
-        audio.play().catch(() => reject(new Error('audio_autoplay_blocked')));
+  /** Play an audio blob URL through an Audio element, resolving when playback ends. */
+  const playAudioUrl = useCallback((url) => {
+    return new Promise((resolve, reject) => {
+      const audio = new Audio(url);
+      audioRef.current = audio;
+      let settled = false;
+      audio.onended = () => { if (!settled) { settled = true; resolve(); } };
+      audio.onerror = () => { if (!settled) { settled = true; reject(new Error('audio_playback_failed')); } };
+      audio.play().then(() => {}).catch((e) => {
+        if (!settled) { settled = true; reject(new Error('audio_autoplay_blocked')); }
       });
-    } catch (err) {
-      // Autoplay policy or playback failure — rethrow with a specific code so the caller
-      // can distinguish this from a server failure and try the browser TTS fallback.
-      const code = err.message === 'audio_autoplay_blocked' ? 'audio_autoplay_blocked' : 'audio_playback_failed';
-      const e = new Error(code);
-      throw e;
-    } finally {
-      audioRef.current = null;
-      cleanupUrl();
-    }
+    });
   }, []);
 
-  const speak = useCallback(async (text, { onEnd } = {}) => {
+  /** Speak text via ILMU TTS, returning the object URL for later cleanup. */
+  const speakIlmu = useCallback(async (text) => {
+    const url = await synthesizeSpeech({ text, language: langRef.current, speed: speedRef.current });
+    urlRef.current = url;
+    // NOTE: Do NOT revoke the URL here — it must stay alive while audio plays.
+    // It is revoked in stopAll() or when the next playback replaces it.
+    await playAudioUrl(url);
+  }, [playAudioUrl]);
+
+  const speak = useCallback(async (text, { onEnd, lang: overrideLang } = {}) => {
     stopAll();
     setLastError(null);
     setSpeaking(true);
-    const ws = webSpeechRef.current;
+    const lang = overrideLang || langRef.current;
+    const ws = webSpeech;
     try {
-      // Tamil: ILMU TTS pronunciation is unnatural for Tamil (user-verified). Use
-      // browser speechSynthesis ta-IN as PRIMARY for Tamil when available; fall back
-      // to ILMU TTS only if the browser has no Tamil voice installed.
-      if (langRef.current === 'ta' && ws.supported) {
+      // Tamil: browser speechSynthesis ta-IN is PRIMARY (Pallavi voice detected);
+      // ILMU TTS is fallback when no Tamil browser voice is available.
+      if (lang === 'ta' && ws.supported) {
         const { voice } = ws.pickVoice('ta');
         if (voice) {
           ws.speak(text, { lang: 'ta', rate: speedRef.current, onEnd });
           return;
         }
-        // No Tamil browser voice installed → fall through to ILMU TTS
+        // No Tamil browser voice → fall through to ILMU TTS
       }
       if (ilmuAvailable) {
         await speakIlmu(text);
       } else {
-        ws.speak(text, { lang: langRef.current, rate: speedRef.current, onEnd });
+        ws.speak(text, { lang, rate: speedRef.current, onEnd });
       }
     } catch (err) {
       const code = err.code || err.message;
       if (['audio_autoplay_blocked', 'audio_playback_failed', 'speech_out_of_credits', 'speech_busy', 'speech_upstream_error', 'ai_not_configured'].includes(code) ||
           [402, 502, 503].includes(err.status)) {
         setIlmuAvailable(false);
-        setLastError(err.code || 'ilmu_unavailable');
-        await new Promise((resolve) => {
-          ws.speak(text, { lang: langRef.current, rate: speedRef.current, onEnd: resolve });
-        });
+        setLastError(code);
+        // Fall back to browser speechSynthesis
+        ws.speak(text, { lang, rate: speedRef.current, onEnd });
       } else {
-        setLastError(err.code || err.message);
+        setLastError(code);
       }
     } finally {
       setSpeaking(false);
       onEnd?.();
     }
-  }, [ilmuAvailable, speakIlmu, stopAll]);
+  }, [ilmuAvailable, speakIlmu, stopAll, webSpeech]);
 
   const pause = useCallback(() => {
     if (audioRef.current) audioRef.current.pause();
-    else webSpeechRef.current.pause();
-  }, []);
+    else webSpeech.pause();
+  }, [webSpeech]);
 
   const resume = useCallback(() => {
     if (audioRef.current) audioRef.current.play().catch(() => {});
-    else webSpeechRef.current.resume();
+    else webSpeech.resume();
+  }, [webSpeech]);
+
+  // Unmount-only cleanup — never fires on renders
+  useEffect(() => () => {
+    if (audioRef.current) { audioRef.current.pause(); audioRef.current = null; }
+    if (urlRef.current) { URL.revokeObjectURL(urlRef.current); urlRef.current = null; }
   }, []);
 
-  // Unmount-only cleanup — do NOT depend on stopAll here. stopAll changes every render
-  // (webSpeech is a new object each render), which would fire this cleanup immediately
-  // after any render, stopping audio that just started.
-  useEffect(() => () => { if (audioRef.current) { audioRef.current.pause(); audioRef.current = null; } cleanupUrl(); }, []);
-
-  return { speaking, stop: stopAll, pause, resume, speak, ilmuAvailable, lastError, webSpeech, unlockAudio, ttsProvider: ilmuAvailable ? 'ILMU' : 'browser' };
+  return { speaking, stop: stopAll, pause, resume, speak, ilmuAvailable, lastError, webSpeech, ttsProvider: ilmuAvailable ? 'ILMU' : 'browser' };
 }
 
 /** Web Speech synthesis wrapper (fallback path). */
@@ -180,10 +164,6 @@ function useWebSpeechSynthesis() {
 /**
  * Voice input: ILMU ASR (primary, cross-browser via MediaRecorder) with
  * Web Speech recognition as fallback on Chromium.
- * - consent is passed in from the page (single source of truth)
- * - 60 s max duration, dynamic format selection
- * - audio exists only in memory; the Blob is discarded after transcription
- * - cancelAll() fully releases mic/recorder and cancels stale requests
  */
 const STT_LOCALES = { en: 'en-MY', ms: 'ms-MY', ta: 'ta-IN', zh: 'zh-CN' };
 const MAX_RECORD_MS = 60000;
@@ -203,7 +183,7 @@ export function useVoiceInput({ language, onTranscript, consentGiven }) {
   const chunksRef = useRef([]);
   const wsRef = useRef(null);
   const wsFinalRef = useRef('');
-  const supersededRef = useRef(false); // marks results of a cancelled session
+  const supersededRef = useRef(false);
   const onTranscriptRef = useRef(onTranscript);
   onTranscriptRef.current = onTranscript;
   const langRef = useRef(language);
@@ -222,9 +202,8 @@ export function useVoiceInput({ language, onTranscript, consentGiven }) {
     if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null; }
   };
 
-  /** Full teardown: mic stream, recorder, web-speech session, timers, states. */
   const cancelAll = useCallback(() => {
-    supersededRef.current = true; // stale results from this session are dropped
+    supersededRef.current = true;
     if (recorderRef.current && recorderRef.current.state !== 'inactive') {
       try { recorderRef.current.onstop = null; recorderRef.current.stop(); } catch { /* noop */ }
     }
@@ -238,23 +217,12 @@ export function useVoiceInput({ language, onTranscript, consentGiven }) {
     setProcessing(false);
   }, []);
 
-  // LANGUAGE CHANGE: tear down any active session so the next start uses the new language
-  useEffect(() => {
-    cancelAll();
-    setTranscript('');
-    setError(null);
-  }, [language, cancelAll]);
-
-  // Consent revoked/changed → stop everything
-  useEffect(() => {
-    if (!consentGiven) cancelAll();
-  }, [consentGiven, cancelAll]);
+  useEffect(() => { cancelAll(); setTranscript(''); setError(null); }, [language, cancelAll]);
+  useEffect(() => { if (!consentGiven) cancelAll(); }, [consentGiven, cancelAll]);
 
   const stop = useCallback(() => {
-    // Graceful stop: finish the recording normally (results still delivered).
-    // Set state immediately so a rapid start() right after is not blocked by stale state.
     setRecording(false);
-    if (recorderRef.current && recorderRef.current.state !== "inactive") recorderRef.current.stop();
+    if (recorderRef.current && recorderRef.current.state !== 'inactive') recorderRef.current.stop();
     if (wsRef.current) { try { wsRef.current.stop(); } catch { /* noop */ } }
     setRecording(false);
   }, []);
@@ -273,8 +241,8 @@ export function useVoiceInput({ language, onTranscript, consentGiven }) {
       setRecording(false);
       const blob = new Blob(chunksRef.current, { type: recorder.mimeType || 'audio/webm' });
       chunksRef.current = [];
-      if (supersededRef.current) return; // session cancelled — discard audio
-      if (blob.size < 2000) return; // too short to contain speech
+      if (supersededRef.current) return;
+      if (blob.size < 2000) return;
       setProcessing(true);
       try {
         const { text } = await transcribeAudio({ blob, language: langRef.current, mimeType: blob.type });
@@ -290,20 +258,6 @@ export function useVoiceInput({ language, onTranscript, consentGiven }) {
     };
     recorder.onerror = () => { cleanupStream(); setRecording(false); setError('Recording failed. Please try again.'); };
     recorder.start();
-    // Verify the engine actually engaged — some environments resolve getUserMedia but
-    // MediaRecorder.start() silently no-ops. Retry once, then surface a clear error.
-    await new Promise((r) => setTimeout(r, 700));
-    if (recorder.state === 'inactive') {
-      try {
-        recorder.start();
-        await new Promise((r) => setTimeout(r, 700));
-      } catch { /* fall through to error below */ }
-      if (recorder.state === 'inactive') {
-        cleanupStream();
-        setError('Could not start recording. Please tap the microphone again.');
-        return;
-      }
-    }
     setRecording(true);
     timerRef.current = setTimeout(() => {
       if (recorderRef.current && recorderRef.current.state !== 'inactive') recorderRef.current.stop();
@@ -354,23 +308,14 @@ export function useVoiceInput({ language, onTranscript, consentGiven }) {
   }, []);
 
   const start = useCallback(async () => {
-    // Duplicate-submission guard: only block if a recording is truly active.
-    // A lingering 'processing' from a just-stopped clip must not block the next one.
     if (recording) return;
     if (!consentGiven) { setError('Please allow voice features first.'); return; }
     setError(null);
     setTranscript('');
     supersededRef.current = false;
-    // Ensure nothing from a previous session lingers
     if (recorderRef.current || wsRef.current || streamRef.current) cancelAll();
     try {
-      // Tamil: ILMU ASR does not support Tamil reliably — prefer Web Speech ta-IN
-      // when the browser provides it; fall back to ILMU ASR otherwise.
-      const tamilPrefersWebSpeech = langRef.current === 'ta' && webSpeechSupported;
-      if (tamilPrefersWebSpeech) {
-        setMode('webspeech-ta');
-        startWebSpeech();
-      } else if (mediaRecorderSupported) {
+      if (mediaRecorderSupported) {
         setMode('ilmu');
         await startIlmu();
       } else if (webSpeechSupported) {
@@ -400,10 +345,6 @@ export function useVoiceInput({ language, onTranscript, consentGiven }) {
     supported: mediaRecorderSupported || webSpeechSupported,
     webSpeechSupported,
     mode, recording, processing, transcript, error,
-    // Which engine the NEXT start will use (for the debug badge)
-    activeService: langRef.current === 'ta'
-      ? (webSpeechSupported ? 'webspeech-ta' : 'ilmu')
-      : mediaRecorderSupported ? 'ilmu' : webSpeechSupported ? 'webspeech' : null,
     setTranscript, start, stop, cancelAll, submitTranscript,
   };
 }

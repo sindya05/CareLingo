@@ -11,7 +11,11 @@ export const LANGUAGES = [
 const AppContext = createContext(null);
 
 export function AppProvider({ children }) {
-  const [language, setLanguage] = useState(null);
+  const [language, setLanguageState] = useState(() => localStorage.getItem('cl_language') || 'en');
+  const setLanguage = (lang) => {
+    setLanguageState(lang);
+    if (lang) localStorage.setItem('cl_language', lang);
+  };
   const [conversation, setConversation] = useState([]);
   const [userName, setUserName] = useState('Aunty Mei');
 
