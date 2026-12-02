@@ -89,6 +89,21 @@ router.post('/receptionist', verifyAuth(false), aiRateLimit, async (req, res) =>
     if (pendingAction === 'reschedule' && confirm) dispatcherIntent = 'reschedule_appointment_confirmed';
 
     let actionResult = null;
+    // Server-remembered target appointment (bound at proposal time, survives re-invention)
+    const pendingTarget = (req.body.pendingTarget && typeof req.body.pendingTarget === 'object' && req.body.pendingTarget.id)
+      ? { id: String(req.body.pendingTarget.id), reference: String(req.body.pendingTarget.reference || '') }
+      : null;
+    // Server-remembered NEW date/time for a pending reschedule (from confirm_reschedule proposal)
+    const pendingReschedule = (req.body.pendingReschedule && typeof req.body.pendingReschedule === 'object')
+      ? { newDate: String(req.body.pendingReschedule.newDate || ''), newTime: String(req.body.pendingReschedule.newTime || '') }
+      : null;
+    // Fallback: accept the model's date only if it parses to a FUTURE date (anti-invention guard)
+    if ((!pendingReschedule || !pendingReschedule.newDate) && entities.date) {
+      const parsed = require('../services/appointmentTools').parseDateToISO(entities.date);
+      if (parsed) entities.date = parsed; // normalised year, e.g. 2024-12-12 → 2026-12-12
+      else entities.date = null;
+    }
+
     if (dispatcherIntent === 'confirm_booking_execute') {
       // Use the SERVER-REMEMBERED proposal (date/time/doctors) — never the model's re-invention
       const b = pendingBooking || { date: entities.date, time: entities.time, doctors: [] };
@@ -96,16 +111,39 @@ router.post('/receptionist', verifyAuth(false), aiRateLimit, async (req, res) =>
         uid, patientName, intent: 'confirm_booking_execute',
         entities: { ...entities, booking: b }, confirm: true,
       });
-    } else if (dispatcherIntent === 'cancel_appointment_confirmed') {
-      const target = await require('../services/appointmentTools').findMyAppointment({ uid, date: entities.date, time: entities.time });
-      actionResult = target
-        ? await dispatch({ uid, patientName, intent: 'cancel_appointment_confirmed', entities: { ...entities, appointmentId: target.id }, confirm: true })
-        : { action: 'error', code: 'no_appointment' };
-    } else if (dispatcherIntent === 'reschedule_appointment_confirmed') {
-      const target = await require('../services/appointmentTools').findMyAppointment({ uid });
-      actionResult = target
-        ? await dispatch({ uid, patientName, intent: 'reschedule_appointment_confirmed', entities: { ...entities, appointmentId: target.id }, confirm: true })
-        : { action: 'error', code: 'no_appointment' };
+    } else if (dispatcherIntent === 'cancel_appointment_confirmed' || dispatcherIntent === 'reschedule_appointment_confirmed') {
+      // Bind the confirmation to the EXACT appointment identified at proposal time
+      const tools = require('../services/appointmentTools');
+      let target = null;
+      if (pendingTarget) {
+        const snap = await tools.getAppointmentById(uid, pendingTarget.id);
+        if (snap && snap.patientUid === uid && snap.status === 'confirmed') {
+          target = { id: pendingTarget.id, ...snap };
+        }
+      }
+      if (!target) {
+        const t = await tools.findMyAppointment({ uid, date: entities.date, time: entities.time });
+        if (t.found) target = t.appointment;
+        else {
+          actionResult = {
+            action: 'error',
+            code: t.reason === 'ambiguous' ? 'ambiguous_appointment' : 'no_appointment',
+            candidates: t.candidates || [], requestedDate: t.requestedDate || null,
+          };
+        }
+      }
+      if (target) {
+        // For reschedule confirmation, use the server-remembered NEW date/time (immune to
+        // model re-invention) falling back to the model's entities
+        const newDate = pendingReschedule?.newDate || entities.date;
+        const newTime = pendingReschedule?.newTime || entities.time;
+        actionResult = await dispatch({
+          uid, patientName,
+          intent: dispatcherIntent === 'cancel_appointment_confirmed' ? 'cancel_appointment_confirmed' : 'reschedule_appointment_confirmed',
+          entities: { ...entities, appointmentId: target.id, date: newDate, time: newTime },
+          confirm: true,
+        });
+      }
     } else if (dispatcherIntent !== 'confirm_action') {
       actionResult = await dispatch({ uid, patientName, intent: dispatcherIntent, entities, confirm });
     }

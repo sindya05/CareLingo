@@ -173,6 +173,17 @@ ILMU-voice badge ✓; mobile layout (390×844) renders correctly with large mic 
   verified valid, but human listening checks are pending; perform before elderly testing.
 - Web Speech fallback voices on iOS/Safari — code path implemented, untested.
 
+## Appointment persistence (Phase 5 hardening)
+
+Firestore is the single source of truth: the receptionist, My Appointments page, queue page and admin portal all read the same collection.
+
+- **Reschedule updates the SAME document** (no new doc): it sets date/time, preserves originalDate/originalTime, records previousDate/previousTime and a history[] array of every prior slot.
+- **Slot lifecycle**: the original slot is released and the new slot is reserved atomically inside one transaction.
+- **Honest matching**: findMyAppointment matches by reference code, CURRENT date, or ORIGINAL date (for rescheduled appointments), and refuses to silently substitute a different appointment — if a named date matches nothing it returns no_match and the AI says so. Ambiguity (multiple upcoming appointments, no date given) returns candidates and asks the patient which one.
+- **ID-bound confirmations**: the confirm/cancel/reschedule proposal returns the Firestore document ID, the frontend binds its confirmation to that exact ID (pendingTarget), and the backend re-validates ownership + status before executing. The model cannot swap the target.
+- **Anti-invention guards**: LLM-invented past years (e.g. "2024-12-12" for "December 12") are normalised to the next future occurrence before any availability check; confirmed slots come only from server-side memory of the proposal.
+- Verified by server/scripts/testLifecycle.js — 16/16: book -> Firestore verify -> reschedule -> same-doc verify -> original slot released -> new slot reserved -> re-login -> retrieve by both dates -> cancel by original date -> transactional cancel -> slot released.
+
 ## Limitations
 
 - Appointment booking, reschedule and cancellation are **announced as Phase 5 features** —

@@ -39,7 +39,8 @@ export default function ReceptionistPage() {
   const historyRef = useRef([]);
   const busyRef = useRef(false);
   const pendingActionRef = useRef(null);
-  const pendingBookingRef = useRef(null); // 'booking' | 'cancellation' | 'reschedule' | null
+  const pendingBookingRef = useRef(null);
+  const pendingTargetRef = useRef(null); // bound appointment for cancel/reschedule confirmation
 
   /** Render a structured action card inside the conversation. */
   const addActionCard = (action) => {
@@ -195,17 +196,25 @@ export default function ReceptionistPage() {
         history: historyRef.current.slice(-10),
         pendingAction: pendingActionRef.current,
         pendingBooking: pendingBookingRef.current,
+        pendingTarget: pendingTargetRef.current,
       });
       // Track the pending action + booking details for the next confirmation turn
       pendingActionRef.current = result.pendingAction || null;
-      if (result.action?.action === 'confirm_booking') {
+      if (result.action?.action === 'confirm_cancel' || result.action?.action === 'confirm_reschedule') {
+        pendingTargetRef.current = result.action.appointment?.id
+          ? { id: result.action.appointment.id, reference: result.action.appointment.reference || '' }
+          : null;
+        pendingBookingRef.current = null;
+      } else if (result.action?.action === 'confirm_booking') {
         pendingBookingRef.current = {
           date: result.action.booking.date,
           time: result.action.booking.time,
           doctors: result.action.booking.doctors || [],
         };
+        pendingTargetRef.current = null;
       } else if (!result.pendingAction) {
         pendingBookingRef.current = null;
+        pendingTargetRef.current = null;
       }
       addMessage('ai', result.reply);
       historyRef.current.push({ role: 'ai', text: result.reply });

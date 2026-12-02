@@ -189,9 +189,12 @@ async function bookAppointment({ uid, patientName, date, time, doctorId, notes =
       department: doctor ? doctor.department : null,
       date: isoDate,
       time: hhmm,
+      originalDate: isoDate,
+      originalTime: hhmm,
       status: 'confirmed',
       source: 'ai_receptionist',
       reference: makeReference(),
+      history: [],
       createdAt: FieldValue.serverTimestamp(),
       updatedAt: FieldValue.serverTimestamp(),
     });
@@ -220,19 +223,52 @@ async function getMyAppointments({ uid, includeCancelled = false }) {
   };
 }
 
+/**
+ * Find one of the patient's confirmed appointments.
+ * Matches against: reference code, ORIGINAL date (pre-reschedule), CURRENT date, or
+ * falls back to the earliest upcoming appointment. Returns { found, matchedBy } so the
+ * AI can be honest about what it located — never silently substitutes a different one
+ * when the patient named a specific date that doesn't match anything.
+ */
 async function findMyAppointment({ uid, date = null, time = null }) {
   const { upcoming } = await getMyAppointments({ uid });
-  if (upcoming.length === 0) return null;
-  if (date && time) {
-    const isoDate = parseDateToISO(date);
-    const hhmm = parseTimeToHHmm(time);
-    return upcoming.find((a) => a.date === isoDate && a.time === hhmm) || upcoming[0];
+  if (upcoming.length === 0) return { found: false, reason: 'no_appointments' };
+
+  const isoDate = date ? parseDateToISO(date) : null;
+  const hhmm = time ? parseTimeToHHmm(time) : null;
+
+  const byRef = date && /^CL-/i.test(String(date).trim())
+    ? upcoming.find((a) => a.reference === String(date).trim().toUpperCase())
+    : null;
+  if (byRef) return { found: true, appointment: byRef, matchedBy: 'reference' };
+
+  if (isoDate && hhmm) {
+    const exact = upcoming.find((a) => a.date === isoDate && a.time === hhmm);
+    if (exact) return { found: true, appointment: exact, matchedBy: 'date_time' };
+    const original = upcoming.find((a) => (a.originalDate || a.previousDate) === isoDate);
+    if (original) return { found: true, appointment: original, matchedBy: 'original_date' };
+    // Patient named a specific date+time that matches nothing — do NOT substitute
+    return { found: false, reason: 'no_match', requestedDate: isoDate, requestedTime: hhmm };
   }
-  if (date) {
-    const isoDate = parseDateToISO(date);
-    return upcoming.find((a) => a.date === isoDate) || upcoming[0];
+  if (isoDate) {
+    const byCurrent = upcoming.find((a) => a.date === isoDate);
+    if (byCurrent) return { found: true, appointment: byCurrent, matchedBy: 'date' };
+    const byOriginal = upcoming.find((a) => (a.originalDate || a.previousDate) === isoDate);
+    if (byOriginal) return { found: true, appointment: byOriginal, matchedBy: 'original_date' };
+    if (upcoming.length === 1) return { found: true, appointment: upcoming[0], matchedBy: 'only_appointment' };
+    return { found: false, reason: 'no_match', requestedDate: isoDate };
   }
-  return upcoming[0];
+  // No date given: if exactly one upcoming, that's unambiguous; otherwise ask which
+  if (upcoming.length === 1) return { found: true, appointment: upcoming[0], matchedBy: 'only_appointment' };
+  return { found: false, reason: 'ambiguous', candidates: upcoming.slice(0, 4).map((a) => ({ reference: a.reference, date: a.date, time: a.time })) };
+}
+
+/** Fetch a single appointment doc if (and only if) it belongs to this patient. */
+async function getAppointmentById(uid, appointmentId) {
+  const snap = await db().collection('appointments').doc(appointmentId).get();
+  if (!snap.exists) return null;
+  const data = snap.data();
+  return data.patientUid === uid ? { id: snap.id, ...data } : null;
 }
 
 async function cancelAppointment({ uid, appointmentId }) {
@@ -268,9 +304,15 @@ async function rescheduleAppointment({ uid, appointmentId, date, time }) {
       .where('status', '==', 'confirmed'));
     const clash = slotQuery.docs.some((d) => d.id !== appointmentId);
     if (clash) throw new Error('slot_taken');
+    // Preserve lifecycle history: originalDate survives further reschedules
     tx.update(ref, {
-      date: isoDate, time: hhmm, previousDate: current.date, previousTime: current.time,
-      status: 'confirmed', rescheduled: true, updatedAt: FieldValue.serverTimestamp(),
+      date: isoDate, time: hhmm,
+      previousDate: current.date, previousTime: current.time,
+      originalDate: current.originalDate || current.date,
+      originalTime: current.originalTime || current.time,
+      status: 'confirmed', rescheduled: true,
+      history: [...(current.history || []), { date: current.date, time: current.time, changedAt: new Date().toISOString() }],
+      updatedAt: FieldValue.serverTimestamp(),
     });
   });
   const saved = (await ref.get()).data();
@@ -325,6 +367,7 @@ async function getPatientsAhead({ uid }) {
 }
 
 module.exports = {
+  getAppointmentById,
   parseTimeToHHmm, parseDateToISO,
   getAvailableClinics, getAvailableDoctors, checkAppointmentAvailability,
   bookAppointment, getMyAppointments, findMyAppointment, cancelAppointment, rescheduleAppointment,

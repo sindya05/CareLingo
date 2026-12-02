@@ -89,36 +89,73 @@ async function dispatch({ uid, patientName, intent, entities, confirm }) {
     }
 
     case 'cancel_appointment': {
-      const target = await tools.findMyAppointment({ uid, date, time });
-      if (!target) return { action: 'error', code: 'no_appointment' };
+      const t = await tools.findMyAppointment({ uid, date, time });
+      if (!t.found) {
+        return {
+          action: 'error', code: t.reason === 'ambiguous' ? 'ambiguous_appointment' : 'no_appointment',
+          candidates: t.candidates || [], requestedDate: t.requestedDate || null,
+        };
+      }
+      const target = t.appointment;
       if (!confirm) {
-        return { action: 'confirm_cancel', appointment: { reference: target.reference, date: target.date, time: target.time, doctor: target.doctorName } };
+        return {
+          action: 'confirm_cancel',
+          appointment: { id: target.id, reference: target.reference, date: target.date, time: target.time, doctor: target.doctorName },
+          matchedBy: t.matchedBy,
+        };
       }
       return await executeCancel(uid, target);
     }
 
     case 'cancel_appointment_confirmed': {
-      const target = await tools.findMyAppointment({ uid, date, time });
-      if (!target) return { action: 'error', code: 'no_appointment' };
-      return await executeCancel(uid, target);
+      // Confirmed variant: entities.appointmentId binds the exact doc (set at proposal time)
+      if (entities?.appointmentId) {
+        const target = await tools.getAppointmentById(uid, entities.appointmentId);
+        if (!target || target.status !== 'confirmed') {
+          return { action: 'error', code: target ? 'not_confirmable' : 'no_appointment' };
+        }
+        return await executeCancel(uid, target);
+      }
+      const t = await tools.findMyAppointment({ uid, date, time });
+      if (!t.found) {
+        return { action: 'error', code: t.reason === 'ambiguous' ? 'ambiguous_appointment' : 'no_appointment', candidates: t.candidates || [] };
+      }
+      return await executeCancel(uid, t.appointment);
     }
 
-    case 'reschedule_appointment': {
-      const target = await tools.findMyAppointment({ uid });
-      if (!target) return { action: 'error', code: 'no_appointment' };
+    case 'reschedule_appointment':
+    case 'reschedule_appointment_confirmed': {
+      // Confirmed variant: entities.appointmentId binds the exact doc (set at proposal time)
+      const t = entities?.appointmentId
+        ? { found: true, appointment: { ...(await tools.getAppointmentById(uid, entities.appointmentId) || {}), id: entities.appointmentId } }
+        : await tools.findMyAppointment({ uid, date: null });
+      if (!t.found || !t.appointment || !t.appointment.id) {
+        return { action: 'error', code: t.reason === 'ambiguous' ? 'ambiguous_appointment' : 'no_appointment', candidates: t.candidates || [] };
+      }
+      const target = t.appointment;
       const isoDate = tools.parseDateToISO(date);
       if (!isoDate || !tools.parseTimeToHHmm(time || '')) {
         return { action: 'confirm_reschedule_pending', appointment: { reference: target.reference, date: target.date, time: target.time }, missing: ['date', 'time'] };
       }
       if (!confirm) {
-        return { action: 'confirm_reschedule', appointment: { reference: target.reference, date: target.date, time: target.time }, newDate: isoDate, newTime: tools.parseTimeToHHmm(time) };
+        return { action: 'confirm_reschedule', appointment: { id: target.id, reference: target.reference, date: target.date, time: target.time }, newDate: isoDate, newTime: tools.parseTimeToHHmm(time) };
       }
       const result = await tools.rescheduleAppointment({ uid, appointmentId: target.id, date: isoDate, time });
       if (!result.ok) {
         if (result.error === 'slot_taken') return { action: 'error', code: 'slot_taken', alternatives: result.alternatives || [] };
         return { action: 'error', code: result.error };
       }
-      return { action: 'reschedule_done', appointment: { reference: result.appointment.reference, date: result.appointment.date, time: result.appointment.time, doctor: result.appointment.doctorName } };
+      return {
+        action: 'reschedule_done',
+        appointment: {
+          reference: result.appointment.reference,
+          date: result.appointment.date,
+          time: result.appointment.time,
+          doctor: result.appointment.doctorName,
+          previousDate: result.appointment.previousDate,
+          originalDate: result.appointment.originalDate,
+        },
+      };
     }
 
     case 'check_appointments': {

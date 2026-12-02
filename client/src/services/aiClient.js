@@ -40,11 +40,11 @@ export async function aiStatus() {
  * pendingAction: 'booking'|'cancellation'|'reschedule'|null (awaiting confirmation)
  * Returns { reply, intent, entities, action, pendingAction }
  */
-export async function sendReceptionistMessage({ message, language, history, pendingAction = null, pendingBooking = null }) {
+export async function sendReceptionistMessage({ message, language, history, pendingAction = null, pendingBooking = null, pendingTarget = null }) {
   const { res } = await authedFetch('/api/ai/receptionist', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ message, language, history, pendingAction, pendingBooking }),
+    body: JSON.stringify({ message, language, history, pendingAction, pendingBooking, pendingTarget }),
   });
   return res.json();
 }
