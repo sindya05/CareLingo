@@ -7,6 +7,14 @@ const pendingStore = require('../services/pendingActions');
 const { getFirestore } = require('../firebaseAdmin');
 
 const router = express.Router();
+function suggestedYear(statedYear) {
+  const now = new Date();
+  // Malaysia = UTC+8
+  const malaysiaYear = new Date(now.getTime() + 8 * 3600 * 1000).getUTCFullYear();
+  const next = Number(statedYear) + 1;
+  return next >= malaysiaYear ? next : malaysiaYear;
+}
+
 
 const ERROR_MESSAGES = {
   year_unclear: ['I want to make sure I heard the year correctly — could you tell me the full date, including the year?', 400],
@@ -92,7 +100,7 @@ router.post('/receptionist', verifyAuth(false), aiRateLimit, async (req, res) =>
       if (parsed?.yearInvented) {
         const errCard = { action: 'error', code: 'year_unclear', statedYear: parsed.statedYear };
         return res.json({
-          reply: `I want to make sure I heard the year correctly — did you mean ${parsed.statedYear + 1}? Please tell me the full date including the year.`,
+          reply: `I want to make sure I heard the year correctly — did you mean ${suggestedYear(parsed.statedYear)}? Please tell me the full date including the year.`,
           intent: result.intent, entities, missing: ['date'], needsClarification: true,
           action: errCard, pendingNonce: null,
         });
@@ -124,10 +132,66 @@ router.post('/receptionist', verifyAuth(false), aiRateLimit, async (req, res) =>
     if (isConfirmationTurn) {
       // Validate + CONSUME the pending proposal (nonce + expiry + replay protection)
       const consumed = pendingStore.consumePending(uid, clientNonce);
-      console.log("[CareLingo AI] consume:", JSON.stringify(consumed).slice(0, 200));
       if (!consumed.ok) {
+        // Proposal expired, lost (e.g. server restart) or nonce mismatch — do NOT execute.
+        // Nonce mismatch with a live proposal: keep it, ask the patient to re-confirm (no
+        // re-proposal — that would overwrite the original and invalidate its nonce).
+        // Expired/lost: run a FRESH availability check on the stated date and re-propose.
+        const tools = require('../services/appointmentTools');
+        if (consumed.code === 'nonce_mismatch' && pendingStore.peekPending(uid)) {
+          const still = pendingStore.peekPending(uid);
+          return res.json({
+            reply: 'Something went out of sync with that request. Could you say "yes" again to confirm?',
+            intent, entities, missing: [], needsClarification: true,
+            action: {
+              action: 'confirm_' + (still.type === 'booking' ? 'booking' : still.type === 'cancellation' ? 'cancel' : 'reschedule'),
+              ...(still.type === 'booking'
+                ? { booking: { clinic: 'CareLingo Demo Clinic (KL)', date: still.payload.date, time: still.payload.time, available: true, alternatives: [], doctors: [] } }
+                : { appointment: still.payload }),
+            },
+            pendingAction: still.type,
+            pendingNonce: still.nonce,
+            pendingExpiresAt: still.expiresAt,
+          });
+        }
+        if (entities.date) {
+          const availability = await tools.checkAppointmentAvailability({ date: entities.date, time: entities.time });
+          if (availability.error === 'invalid_date' || availability.error === 'past_date' || availability.error === 'year_unclear') {
+            return res.json({
+              reply: availability.error === 'past_date'
+                ? 'That date has already passed — please choose a future date.'
+                : "I couldn't understand that date. Could you say it again?",
+              intent, entities, missing: ['date'], needsClarification: true,
+              action: { action: 'error', code: availability.error }, pendingNonce: null,
+            });
+          }
+          const issued = pendingStore.createPending(uid, {
+            type: 'booking',
+            payload: { date: availability.date, time: availability.requestedTime, doctorId: availability.doctors?.[0]?.id || null },
+          });
+          return res.json({
+            reply: 'Let me check that again for you.',
+            intent, entities, missing: [], needsClarification: true,
+            action: {
+              action: 'confirm_booking',
+              booking: {
+                clinic: 'CareLingo Demo Clinic (KL)',
+                date: availability.date,
+                time: availability.requestedTime,
+                available: availability.available === true,
+                alternatives: availability.slotTimes || [],
+                doctors: availability.doctors || [],
+              },
+              pendingNonce: issued.nonce,
+              expiresAt: issued.expiresAt,
+            },
+            pendingAction: 'booking',
+            pendingNonce: issued.nonce,
+            pendingExpiresAt: issued.expiresAt,
+          });
+        }
         const msgs = {
-          expired: 'That proposal has expired — let us start again. What would you like to do?',
+          expired: 'That proposal has expired — could you tell me again what you would like to do?',
           nonce_mismatch: 'Something went out of sync with that request. Could you repeat what you would like to do?',
           none: 'There is nothing pending to confirm.',
         };
@@ -205,7 +269,7 @@ router.post('/receptionist', verifyAuth(false), aiRateLimit, async (req, res) =>
       } else if (actionResult?.action === 'error' && actionResult.code === 'year_unclear') {
         // Availability check flagged an invented year — ask, don't guess
         return res.json({
-          reply: `I want to make sure I heard the year correctly — did you mean ${actionResult.statedYear + 1}? Please tell me the full date including the year.`,
+          reply: `I want to make sure I heard the year correctly — did you mean ${suggestedYear(actionResult.statedYear)}? Please tell me the full date including the year.`,
           intent: result.intent, entities, missing: ['date'], needsClarification: true,
           action: actionResult, pendingNonce: null,
         });

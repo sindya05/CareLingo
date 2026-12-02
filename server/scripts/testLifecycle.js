@@ -80,8 +80,8 @@ async function turn(token, message, pendingNonce = null, history = []) {
   // STEP 4: Reschedule to Dec 15 10AM
   console.log('\nSTEP 4 — Reschedule to December 17 at 11 AM');
   await pause(6300);
-  r = await turn(token, 'Change my appointment to December 17 2026 at 11 AM', nonce, history.slice(-6));
-  add('user', 'Change my appointment to December 17 2026 at 11 AM'); add('ai', r.reply || '');
+  r = await turn(token, 'Change my appointment to December 18 2026 at 11 AM', nonce, history.slice(-6));
+  add('user', 'Change my appointment to December 18 2026 at 11 AM'); add('ai', r.reply || '');
   check('T4 reschedule proposal issued', r.action?.action === 'confirm_reschedule' && !!r.action?.appointment?.id, r.action?.appointment?.id?.slice(0, 8));
   nonce = r.pendingNonce;
 
@@ -96,10 +96,10 @@ async function turn(token, message, pendingNonce = null, history = []) {
   rows = await dbGet();
   const resched = rows.find((a) => a.id === (r.action?.appointment?.id || ''));
   const target = resched || rows.find((a) => a.status === 'confirmed');
-  check('T6 same Firestore doc updated (no new doc)', Boolean(target) && target.status === 'confirmed' && target.date === '2026-12-17' && target.time === '10:00');
+  check('T6 same Firestore doc updated (no new doc)', Boolean(target) && target.status === 'confirmed' && target.date === '2026-12-18' && target.time === '10:00');
   check('T6b history preserved (originalDate)', target.originalDate === '2026-12-12', `original=${target.originalDate} prev=${target.previousDate}`);
   check('T7 original slot released', !rows.some((a) => a.status === 'confirmed' && a.date === '2026-12-12'));
-  check('T8 new slot reserved', rows.some((a) => a.status === 'confirmed' && a.date === '2026-12-17' && a.time === '10:00'));
+  check('T8 new slot reserved', rows.some((a) => a.status === 'confirmed' && a.date === '2026-12-18' && a.time === '10:00'));
   // STEP 9: Log out & log back in
   console.log('\nSTEP 9 — Re-login, fresh conversation');
   await authMod.signOut(auth);
@@ -111,14 +111,14 @@ async function turn(token, message, pendingNonce = null, history = []) {
   await pause(6300);
   r = await turn(token, 'What time is my appointment on December 17?', null, freshHistory);
   check('T10 AI retrieves rescheduled appointment after re-login',
-    r.action?.action === 'my_appointments' && (r.action.upcoming || []).some((a) => a.date === '2026-12-17'),
+    r.action?.action === 'my_appointments' && (r.action.upcoming || []).some((a) => a.date === '2026-12-18'),
     (r.action?.upcoming || []).length + ' upcoming');
 
   // STEP 11: Cancel by ORIGINAL date
   await pause(6300);
   r = await turn(token, 'Cancel my December 12 appointment', null, freshHistory);
   check('T11 cancel by ORIGINAL date identifies the rescheduled appointment',
-    r.action?.action === 'confirm_cancel' && r.action?.appointment?.date === '2026-12-17',
+    r.action?.action === 'confirm_cancel' && r.action?.appointment?.date === '2026-12-18',
     JSON.stringify({ matched: r.action?.appointment?.date, ref: r.action?.appointment?.reference }));
   nonce = r.pendingNonce;
 
@@ -131,7 +131,7 @@ async function turn(token, message, pendingNonce = null, history = []) {
   rows = await dbGet();
   const cancelled = rows.find((a) => a.reference === refCode);
   check('T13 Firestore status = cancelled', cancelled && cancelled.status === 'cancelled');
-  check('T14 slot released again', !rows.some((a) => a.status === 'confirmed' && a.date === '2026-12-17' && a.time === '11:00'));
+  check('T14 slot released again', !rows.some((a) => a.status === 'confirmed' && a.date === '2026-12-18' && a.time === '11:00'));
 
   console.log(`\n=== RESULT: ${pass} passed, ${fail} failed ===`);
   process.exit(fail > 0 ? 1 : 0);
