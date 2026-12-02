@@ -197,6 +197,13 @@ Firestore is the single source of truth: the receptionist, My Appointments page,
 - **Tamil speech normalisation**: dates, times and numbers are converted to natural conversational Tamil (காலை ஒன்பது மணி, காலை பத்தரை மணி, மதியம் இரண்டு மணி, மாலை ஆறு மணி) — not literal word-by-word readings.
 - **Alternatives investigated (not integrated — awaiting approval)**: Azure Neural TTS (ta-IN, 500K chars/month free, needs Azure billing), Google Cloud TTS (ta-IN WaveNet, 1M chars/month free, needs GCP billing), HuggingFace MMS-TTS (open-source, rate-limited free tier).
 
+## Conversation architecture (Phase 6 hardening)
+
+- **Continuous conversation loop** pauses while TTS plays, the mic is active, a transcript is pending review, or a message is being processed — resuming only when everything is idle. This prevents the mic from recording the AI's voice and stops the loop from starting recording during speech.
+- **Transcript preservation**: recognised speech is shown for review before submission; the conversation history retains the original transcript even if the AI mishears it.
+- **Human-like personality**: the system prompt instructs the AI to listen carefully, ask one question at a time, handle Malaysian slang/filler words (lah, ah), mixed-language sentences, incomplete sentences and speech-recognition mistakes — focusing on intended meaning rather than exact keywords.
+- **Context awareness**: the AI maintains pending proposals (booking/cancel/reschedule) and understands references like "that appointment", "a little later", "actually change it to Friday" without requiring the patient to repeat details.
+
 ## Voice-first conversation mode (Phase 5 hardening)
 
 - **Auto-speak is ON by default**: every AI reply is spoken automatically — greetings, clarifications, availability, booking proposals, confirmations, results, queue status, scanned card details, errors. No "Listen" press needed after each response.

@@ -139,7 +139,8 @@ export default function ReceptionistPage() {
     language,
     consentGiven: voiceConsent,
     onTranscript: (text) => {
-      // Never auto-send: show transcript for patient review/correction first
+      // Never auto-send: show transcript for patient review/correction first.
+      // In continuous mode, also stop the conversation loop while the patient reviews.
       setPendingTranscript(text);
       setState('idle');
     },
@@ -260,29 +261,29 @@ export default function ReceptionistPage() {
   };
 
   // ---- Continuous conversation mode: mic resumes after every spoken reply ----
+  // The loop pauses while: TTS is playing, the mic is active, a transcript is pending
+  // review, or a message is being processed. It resumes only when everything is idle.
   const [continuousMode, setContinuousMode] = useState(false);
-  const continuousRef = useRef(false);
-  continuousRef.current = continuousMode && voiceConsent;
+  const canResumeListening = continuousMode && voiceConsent
+    && !tts.speaking && !voice.recording && !voice.processing
+    && !pendingTranscript && !busyRef.current;
 
-  // When speech finishes and continuous mode is on, resume listening automatically.
-  // Mic never records the AI's own voice — recording starts only after tts.speaking is false.
   useEffect(() => {
-    if (!continuousRef.current) return;
-    if (tts.speaking) return;
-    if (voice.recording || voice.processing) return;
+    if (!canResumeListening) return;
     const timer = setTimeout(() => {
-      if (continuousRef.current && !tts.speaking && !voice.recording && !voice.processing) {
+      if (continuousMode && voiceConsent && !tts.speaking && !voice.recording && !voice.processing && !pendingTranscript) {
         voice.start().catch(() => {});
       }
     }, 1200); // brief gap so the AI's tail-end audio fully flushes
     return () => clearTimeout(timer);
-  }, [tts.speaking, voice.recording, voice.processing, continuousMode, voiceConsent]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [canResumeListening, tts.speaking, voice.recording, voice.processing, pendingTranscript, continuousMode, voiceConsent]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const stopConversation = () => {
     setContinuousMode(false);
     voice.cancelAll();
     tts.stop();
     setState('idle');
+    setNotice('');
   };
 
   const repeatLast = () => {
