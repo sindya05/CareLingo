@@ -3,6 +3,7 @@ import { AppProvider } from './context/AppContext';
 import { AuthProvider } from './context/AuthContext';
 import ProtectedRoute from './components/ProtectedRoute';
 import AppShell from './components/AppShell';
+import ErrorBoundary from './components/ErrorBoundary';
 
 import Splash from './pages/Splash';
 import LanguageSelect from './pages/LanguageSelect';
@@ -52,8 +53,9 @@ export default function App() {
   return (
     <AuthProvider>
       <AppProvider>
-        <HashRouter>
-          <Routes>
+        <ErrorBoundary>
+          <HashRouter>
+            <Routes>
             {/* Public */}
             <Route path="/" element={<Splash />} />
             <Route path="/language" element={<LanguageSelect />} />
@@ -96,7 +98,8 @@ export default function App() {
 
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
-        </HashRouter>
+          </HashRouter>
+        </ErrorBoundary>
       </AppProvider>
     </AuthProvider>
   );

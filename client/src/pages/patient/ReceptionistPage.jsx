@@ -30,6 +30,7 @@ export default function ReceptionistPage() {
   const [textInput, setTextInput] = useState('');
   const [slowSpeech, setSlowSpeech] = useState(false);
   const [autoSpeak, setAutoSpeak] = useState(true); // voice mode: speaks every reply automatically
+  const [voiceMode, setVoiceMode] = useState(true); // UI toggle mirroring autoSpeak (mute control)
   const [aiLive, setAiLive] = useState(null);
   const [notice, setNotice] = useState('');
   const [lastAiText, setLastAiText] = useState('');
@@ -375,7 +376,7 @@ export default function ReceptionistPage() {
         </button>
         <button
           className="btn btn-secondary"
-          onClick={() => { setVoiceMode((v) => !v); if (autoSpeak === voiceMode) setAutoSpeak(!voiceMode); }}
+          onClick={() => { const next = !voiceMode; setVoiceMode(next); setAutoSpeak(next); }}
           aria-pressed={voiceMode}
         >
           🔊 Voice replies: {voiceMode ? 'ON' : 'MUTED'}
