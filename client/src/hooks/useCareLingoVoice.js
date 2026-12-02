@@ -54,6 +54,17 @@ export function useCareLingoTts({ language, slow }) {
     setLastError(null);
     setSpeaking(true);
     try {
+      // Tamil: ILMU TTS pronunciation is unnatural for Tamil (user-verified). Use
+      // browser speechSynthesis ta-IN as PRIMARY for Tamil when available; fall back
+      // to ILMU TTS only if the browser has no Tamil voice installed.
+      if (langRef.current === 'ta' && webSpeech.supported) {
+        const { voice } = webSpeech.pickVoice('ta');
+        if (voice) {
+          webSpeech.speak(text, { lang: 'ta', rate: speedRef.current, onEnd });
+          return;
+        }
+        // No Tamil browser voice installed → fall through to ILMU TTS
+      }
       if (ilmuAvailable) {
         await speakIlmu(text);
       } else {

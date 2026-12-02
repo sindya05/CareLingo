@@ -276,24 +276,67 @@ router.post('/receptionist', verifyAuth(false), aiRateLimit, async (req, res) =>
       }
     }
 
-    // Second model turn: craft the final reply grounded in the real action result
+    // Final reply: for actions involving critical appointment facts, use DETERMINISTIC
+    // language-specific templates built from backend-validated data. The LLM's second turn
+    // previously re-invented dates/times/doctors — that path is removed entirely for these
+    // actions so the spoken and displayed facts always match the proposal and Firestore.
+    // The LLM's first-turn reply is still used for conversational intents (smalltalk etc.).
     let finalReply = reply;
-    if (actionResult) {
-      try {
-        const context = JSON.stringify(actionResult);
-        const grounded = await chat({
-          messages: buildReceptionistMessages({
-            history,
-            userMessage: message + '\n[The patient just said the above. A system action ran with this result: ' + context + ']',
-            language,
-            patientName: patientName || 'the patient',
-            systemContext: context,
-          }),
-          userId: uid,
-        });
-        finalReply = grounded.reply || reply;
-      } catch {
-        finalReply = reply;
+    const factActions = new Set([
+      'confirm_booking', 'booking_confirmed', 'cancel_done', 'reschedule_done',
+      'slot_taken', 'queue_status', 'checked_in', 'scanned_read', 'scanned_list',
+      'confirm_cancel', 'confirm_reschedule', 'confirm_reschedule_pending',
+    ]);
+    let usedTemplate = false;
+    if (actionResult && factActions.has(actionResult.action)) {
+      const st = require('../services/speechText');
+      const a = actionResult;
+      switch (a.action) {
+        case 'confirm_booking': {
+          if (a.booking.available) {
+            finalReply = st.proposalSummary({ doctor: a.booking.doctors?.[0]?.name, date: a.booking.date, time: a.booking.time, clinic: a.booking.clinic }, language);
+            if (a.booking.timeNotOffered && a.booking.alternatives?.length) {
+              finalReply = st.slotTakenSummary({ date: a.booking.date, alternatives: a.booking.alternatives }, language);
+            }
+          } else {
+            finalReply = st.slotTakenSummary({ date: a.booking.date, alternatives: a.booking.alternatives }, language);
+          }
+          usedTemplate = true;
+          break;
+        }
+        case 'booking_confirmed':
+          finalReply = st.bookingConfirmedSummary(a.appointment, language);
+          usedTemplate = true;
+          break;
+        case 'cancel_done':
+          finalReply = st.cancelDoneSummary(a.appointment, language);
+          usedTemplate = true;
+          break;
+        case 'reschedule_done':
+          finalReply = st.rescheduleDoneSummary(a.appointment, language);
+          usedTemplate = true;
+          break;
+        case 'slot_taken':
+          finalReply = st.slotTakenSummary({ date: a.date || entities.date, alternatives: a.alternatives }, language);
+          usedTemplate = true;
+          break;
+        case 'queue_status':
+          finalReply = st.queueSummary(a.queue, language);
+          usedTemplate = true;
+          break;
+        case 'checked_in':
+          finalReply = st.queueSummary({ queueOpen: true, myNumber: a.queue.number, currentServing: null, patientsAhead: a.queue.patientsAhead }, language);
+          usedTemplate = true;
+          break;
+        default:
+          break;
+      }
+      if (usedTemplate && a.action !== 'confirm_booking' && a.action !== 'error') {
+        // Append the conversational first-turn reply when it adds warmth and doesn't
+        // conflict with facts (e.g. "Certainly!" from the model).
+        if (reply && reply.length < 160 && !/\d{1,2}[:.]?\d{0,2}\s*(AM|PM|மணி|点)/i.test(reply)) {
+          finalReply = reply.replace(/[.。]+$/, '') + '. ' + finalReply;
+        }
       }
     }
 

@@ -184,6 +184,19 @@ Firestore is the single source of truth: the receptionist, My Appointments page,
 - **Anti-invention guards**: LLM-invented past years (e.g. "2024-12-12" for "December 12") are normalised to the next future occurrence before any availability check; confirmed slots come only from server-side memory of the proposal.
 - Verified by server/scripts/testLifecycle.js — 16/16: book -> Firestore verify -> reschedule -> same-doc verify -> original slot released -> new slot reserved -> re-login -> retrieve by both dates -> cancel by original date -> transactional cancel -> slot released.
 
+## Factual consistency architecture (Phase 5 hardening)
+
+- **The LLM never generates critical appointment facts.** All proposals, confirmations, cancellations, reschedules, queue status and scanned card details are generated from **deterministic language-specific templates** built directly from backend-validated Firestore data (`server/services/speechText.js`). The grounded second-turn LLM call has been removed for these actions.
+- The LLM provides conversational warmth (e.g. "Certainly!") only when its reply is short, doesn't mention times/doctors/references, and doesn't conflict with facts.
+- Verified by `server/scripts/testConsistency.js`: the reply always contains the real reference, date and time; the Firestore record matches the proposal; the doctor matches; unavailable slots are refused with real alternatives; a deliberately-hallucinating model cannot change what is displayed or spoken.
+
+## Tamil voice (hybrid architecture)
+
+- **TTS output**: browser `speechSynthesis` with `ta-IN` voice as PRIMARY for Tamil (quality depends on the OS Tamil language pack being installed); ILMU TTS as fallback when no Tamil browser voice is available. This hybrid applies to both the receptionist and the scanner.
+- **Tamil speech recognition** remains Web Speech `ta-IN` primary (Phase 4), unchanged.
+- **Tamil speech normalisation**: dates, times and numbers are converted to natural conversational Tamil (காலை ஒன்பது மணி, காலை பத்தரை மணி, மதியம் இரண்டு மணி, மாலை ஆறு மணி) — not literal word-by-word readings.
+- **Alternatives investigated (not integrated — awaiting approval)**: Azure Neural TTS (ta-IN, 500K chars/month free, needs Azure billing), Google Cloud TTS (ta-IN WaveNet, 1M chars/month free, needs GCP billing), HuggingFace MMS-TTS (open-source, rate-limited free tier).
+
 ## Voice-first conversation mode (Phase 5 hardening)
 
 - **Auto-speak is ON by default**: every AI reply is spoken automatically — greetings, clarifications, availability, booking proposals, confirmations, results, queue status, scanned card details, errors. No "Listen" press needed after each response.
