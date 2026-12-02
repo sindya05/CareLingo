@@ -14,9 +14,12 @@ export default function Receptionist({ state = 'idle', size = 168 }) {
   const chipText = {
     idle: '😊 Ready to help',
     listening: '👂 Listening…',
-    thinking: '💭 Thinking…',
+    thinking: '💭 Understanding…',
+    processing: '🔎 Checking information…',
+    performing: '⚙️ Doing it for you…',
     speaking: '💬 Speaking…',
-  }[state];
+    error: '😔 Something went wrong — please try again',
+  }[state] || '😊 Ready to help';
 
   return (
     <div className="avatar-stage">

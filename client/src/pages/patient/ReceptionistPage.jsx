@@ -29,7 +29,7 @@ export default function ReceptionistPage() {
   const [state, setState] = useState('idle'); // idle|listening|processing|speaking|error
   const [textInput, setTextInput] = useState('');
   const [slowSpeech, setSlowSpeech] = useState(false);
-  const [autoSpeak, setAutoSpeak] = useState(false); // consent-gated read-aloud
+  const [autoSpeak, setAutoSpeak] = useState(true); // voice mode: speaks every reply automatically
   const [aiLive, setAiLive] = useState(null);
   const [notice, setNotice] = useState('');
   const [lastAiText, setLastAiText] = useState('');
@@ -204,14 +204,18 @@ export default function ReceptionistPage() {
       historyRef.current.push({ role: 'ai', text: result.reply });
       setLastAiText(result.reply);
 
-      // Render structured action cards inside the conversation
+      // Render structured action cards inside the conversation.
+      // Avatar shows "performing" while a state-changing tool executes server-side.
+      const performing = result.action && ['booking_confirmed', 'cancel_done', 'reschedule_done', 'checked_in'].includes(result.action.action);
       if (result.action) {
         addActionCard(result.action);
       }
 
-      const handled = executeIntent(result);
-      if (!handled) speakReply(result.reply);
-      else setState('idle');
+      // Voice-first: ALWAYS speak the final reply (grounded in the real action result —
+      // references, dates, statuses), even when the intent navigates. The spoken result is
+      // the primary channel for elderly users.
+      if (performing) setState('performing');
+      speakReply(result.reply);
     } catch (err) {
       setState('error');
       addMessage('ai', `⚠️ ${err.message || 'Something went wrong. Please try again.'}`);
@@ -234,6 +238,32 @@ export default function ReceptionistPage() {
   const grantVoiceConsent = () => {
     sessionStorage.setItem('cl_voice_consent', 'yes');
     setVoiceConsent(true);
+  };
+
+  // ---- Continuous conversation mode: mic resumes after every spoken reply ----
+  const [continuousMode, setContinuousMode] = useState(false);
+  const continuousRef = useRef(false);
+  continuousRef.current = continuousMode && voiceConsent;
+
+  // When speech finishes and continuous mode is on, resume listening automatically.
+  // Mic never records the AI's own voice — recording starts only after tts.speaking is false.
+  useEffect(() => {
+    if (!continuousRef.current) return;
+    if (tts.speaking) return;
+    if (voice.recording || voice.processing) return;
+    const timer = setTimeout(() => {
+      if (continuousRef.current && !tts.speaking && !voice.recording && !voice.processing) {
+        voice.start().catch(() => {});
+      }
+    }, 1200); // brief gap so the AI's tail-end audio fully flushes
+    return () => clearTimeout(timer);
+  }, [tts.speaking, voice.recording, voice.processing, continuousMode, voiceConsent]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const stopConversation = () => {
+    setContinuousMode(false);
+    voice.cancelAll();
+    tts.stop();
+    setState('idle');
   };
 
   const repeatLast = () => {
@@ -343,12 +373,22 @@ export default function ReceptionistPage() {
         <button className="btn btn-secondary" onClick={() => setSlowSpeech((s) => !s)} aria-pressed={slowSpeech}>
           🐢 Slow speech: {slowSpeech ? 'ON' : 'OFF'}
         </button>
-        <button className="btn btn-secondary" onClick={() => setAutoSpeak((s) => !s)} aria-pressed={autoSpeak}>
-          🔊 Auto read-aloud: {autoSpeak ? 'ON' : 'OFF'}
+        <button
+          className="btn btn-secondary"
+          onClick={() => { setVoiceMode((v) => !v); if (autoSpeak === voiceMode) setAutoSpeak(!voiceMode); }}
+          aria-pressed={voiceMode}
+        >
+          🔊 Voice replies: {voiceMode ? 'ON' : 'MUTED'}
         </button>
-        {tts.speaking
-          ? <button className="btn btn-danger" onClick={() => tts.stop()}>⏹ Stop voice</button>
-          : <button className="btn btn-ghost" onClick={() => tts.pause()}>⏸ Pause voice</button>}
+        {continuousMode
+          ? <button className="btn btn-danger" onClick={stopConversation}>⏹ Stop conversation</button>
+          : <button
+              className="btn btn-secondary"
+              onClick={() => { if (!voiceConsent) { setNotice('Please allow voice features first.'); return; } setContinuousMode(true); voice.start().catch(() => {}); }}
+              aria-pressed={continuousMode}
+            >
+              🔄 Continuous conversation: OFF
+            </button>}
       </div>
 
       <div style={{ display: 'flex', gap: '0.7rem', alignItems: 'center', marginBottom: '1.4rem', flexWrap: 'wrap' }}>

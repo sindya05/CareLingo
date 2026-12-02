@@ -184,6 +184,14 @@ Firestore is the single source of truth: the receptionist, My Appointments page,
 - **Anti-invention guards**: LLM-invented past years (e.g. "2024-12-12" for "December 12") are normalised to the next future occurrence before any availability check; confirmed slots come only from server-side memory of the proposal.
 - Verified by server/scripts/testLifecycle.js — 16/16: book -> Firestore verify -> reschedule -> same-doc verify -> original slot released -> new slot reserved -> re-login -> retrieve by both dates -> cancel by original date -> transactional cancel -> slot released.
 
+## Voice-first conversation mode (Phase 5 hardening)
+
+- **Auto-speak is ON by default**: every AI reply is spoken automatically — greetings, clarifications, availability, booking proposals, confirmations, results, queue status, scanned card details, errors. No "Listen" press needed after each response.
+- **Continuous conversation mode**: after the AI finishes speaking, the microphone resumes listening automatically after a 1.2 s gap (so the AI's own voice is never recorded). A "Stop conversation" button ends the loop.
+- **Barge-in**: tapping the mic while the AI is speaking stops playback and starts recording.
+- **Mute control**: "Voice replies: ON/MUTED" toggles speech while keeping text visible.
+- **Avatar states** synced to real activity: Ready, Listening, Understanding, Checking information, Doing it for you, Speaking, Error/retry.
+
 ## Limitations
 
 - Appointment booking, reschedule and cancellation are **announced as Phase 5 features** —
