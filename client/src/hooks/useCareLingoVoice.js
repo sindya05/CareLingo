@@ -22,12 +22,15 @@ export function useCareLingoTts({ language, slow }) {
     if (urlRef.current) { URL.revokeObjectURL(urlRef.current); urlRef.current = null; }
   };
 
+  const webSpeechRef = useRef(webSpeech);
+  webSpeechRef.current = webSpeech;
+
   const stopAll = useCallback(() => {
     if (audioRef.current) { audioRef.current.pause(); audioRef.current = null; }
     cleanupUrl();
-    webSpeech.stop();
+    webSpeechRef.current.stop();
     setSpeaking(false);
-  }, [webSpeech]);
+  }, []);
 
   // Language changed → stop current playback so stale audio doesn't continue
   useEffect(() => {
@@ -53,14 +56,15 @@ export function useCareLingoTts({ language, slow }) {
     stopAll();
     setLastError(null);
     setSpeaking(true);
+    const ws = webSpeechRef.current;
     try {
       // Tamil: ILMU TTS pronunciation is unnatural for Tamil (user-verified). Use
       // browser speechSynthesis ta-IN as PRIMARY for Tamil when available; fall back
       // to ILMU TTS only if the browser has no Tamil voice installed.
-      if (langRef.current === 'ta' && webSpeech.supported) {
-        const { voice } = webSpeech.pickVoice('ta');
+      if (langRef.current === 'ta' && ws.supported) {
+        const { voice } = ws.pickVoice('ta');
         if (voice) {
-          webSpeech.speak(text, { lang: 'ta', rate: speedRef.current, onEnd });
+          ws.speak(text, { lang: 'ta', rate: speedRef.current, onEnd });
           return;
         }
         // No Tamil browser voice installed → fall through to ILMU TTS
@@ -68,7 +72,7 @@ export function useCareLingoTts({ language, slow }) {
       if (ilmuAvailable) {
         await speakIlmu(text);
       } else {
-        webSpeech.speak(text, { lang: langRef.current, rate: speedRef.current, onEnd });
+        ws.speak(text, { lang: langRef.current, rate: speedRef.current, onEnd });
       }
     } catch (err) {
       if (['speech_out_of_credits', 'speech_busy', 'speech_upstream_error', 'ai_not_configured'].includes(err.code) ||
@@ -76,7 +80,7 @@ export function useCareLingoTts({ language, slow }) {
         setIlmuAvailable(false);
         setLastError(err.code || 'ilmu_unavailable');
         await new Promise((resolve) => {
-          webSpeech.speak(text, { lang: langRef.current, rate: speedRef.current, onEnd: resolve });
+          ws.speak(text, { lang: langRef.current, rate: speedRef.current, onEnd: resolve });
         });
       } else {
         setLastError(err.code || err.message);
@@ -85,19 +89,22 @@ export function useCareLingoTts({ language, slow }) {
       setSpeaking(false);
       onEnd?.();
     }
-  }, [ilmuAvailable, speakIlmu, stopAll, webSpeech]);
+  }, [ilmuAvailable, speakIlmu, stopAll]);
 
   const pause = useCallback(() => {
     if (audioRef.current) audioRef.current.pause();
-    else webSpeech.pause();
-  }, [webSpeech]);
+    else webSpeechRef.current.pause();
+  }, []);
 
   const resume = useCallback(() => {
     if (audioRef.current) audioRef.current.play().catch(() => {});
-    else webSpeech.resume();
-  }, [webSpeech]);
+    else webSpeechRef.current.resume();
+  }, []);
 
-  useEffect(() => () => stopAll(), [stopAll]);
+  // Unmount-only cleanup — do NOT depend on stopAll here. stopAll changes every render
+  // (webSpeech is a new object each render), which would fire this cleanup immediately
+  // after any render, stopping audio that just started.
+  useEffect(() => () => { if (audioRef.current) { audioRef.current.pause(); audioRef.current = null; } cleanupUrl(); }, []);
 
   return { speaking, stop: stopAll, pause, resume, speak, ilmuAvailable, lastError, webSpeech };
 }

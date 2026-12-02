@@ -410,6 +410,12 @@ export default function ReceptionistPage() {
           };
           return svc ? <span className="badge">{labels[svc] || `Recognition: ${svc}`}</span> : null;
         })()}
+        {(() => {
+          // Debug badge: TTS playback status for debugging audible-speech issues
+          if (tts.speaking) return <span className="badge badge-ok">🔊 TTS: playing audio</span>;
+          if (tts.lastError) return <span className="badge badge-warn">🔊 TTS error: {tts.lastError}</span>;
+          return <span className="badge badge-ok">🔊 TTS: ready ({tts.ilmuAvailable ? 'ILMU' : 'browser'})</span>;
+        })()}
       </div>
 
       {/* Tamil quick-action fallback buttons (large, accessible) */}
