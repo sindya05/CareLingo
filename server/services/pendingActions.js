@@ -65,7 +65,15 @@ function peekPending(uid) {
   return { nonce: p.nonce, type: p.type, expiresAt: p.expiresAt };
 }
 
+/** Full peek including the payload (server-side only; never sent raw to the client). */
+function peekPendingFull(uid) {
+  prune();
+  const p = store.get(uid);
+  if (!p) return null;
+  return { nonce: p.nonce, type: p.type, expiresAt: p.expiresAt, payload: p.payload };
+}
+
 /** Drop any pending proposal (e.g. conversation cleared). */
 function clearPending(uid) { store.delete(uid); }
 
-module.exports = { createPending, consumePending, peekPending, clearPending };
+module.exports = { createPending, consumePending, peekPending, peekPendingFull, clearPending };

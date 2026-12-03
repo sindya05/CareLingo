@@ -108,6 +108,13 @@ router.post('/receptionist', verifyAuth(false), aiRateLimit, async (req, res) =>
     if (!confirm && pending && /^(yes|yeah|haa|yep|ok(ay)?|sure|confirm|go ahead|please do|yes please|that's right|ஆமாம்|ஆமா|हाँ|是|好|对|ya|ha|betul)\b/i.test(message)) {
       confirm = true;
     }
+    // A bare time ("10 AM") right after a booking proposal for the SAME time is an
+    // implicit confirmation — the patient is answering "which time?".
+    if (!confirm && pending?.type === 'booking') {
+      const p = pendingStore.peekPendingFull ? pendingStore.peekPendingFull(uid) : null;
+      const stated = entities?.time ? require('../services/appointmentTools').parseTimeToHHmm(entities.time) : null;
+      if (p?.payload?.time && stated && p.payload.time === stated) confirm = true;
+    }
 
     // ---- Corrections: patient changes a pending proposal's details ----
     // "actually make it Friday afternoon" / "wait, not Friday" invalidates the pending
@@ -155,6 +162,26 @@ router.post('/receptionist', verifyAuth(false), aiRateLimit, async (req, res) =>
       }
     }
 
+    // ---- Deterministic calendar resolution (Asia/Kuala_Lumpur) ----
+    // The LLM must never compute dates itself — it resolved "Friday" to Saturday 5 Dec
+    // and invented past years. Relative expressions are resolved HERE from the raw
+    // message, deterministically, with weekday verification.
+    const dr = require('../services/dateResolver');
+    const drResolved = dr.resolveDateExpression(message);
+    if (drResolved?.iso && !entities.date) entities.date = drResolved.iso;
+    if (drResolved?.iso && entities.date) {
+      // The model's own date loses to the deterministic resolver when they disagree
+      // (it once mapped "Friday" to Saturday). Prefer the calendar truth.
+      const modelIso = require('../services/appointmentTools').parseDateToISO(entities.date)?.iso;
+      if (!modelIso || modelIso !== drResolved.iso) entities.date = drResolved.iso;
+    }
+    // Morning/afternoon/evening from the raw message (multi-language, incl. "pagi")
+    if (!entities.timePreference) {
+      if (/\b(morning|pagi|காலை|早上|上午)\b/i.test(message)) entities.timePreference = 'morning';
+      else if (/\b(afternoon|tengah hari|மதியம்|下午)\b/i.test(message)) entities.timePreference = 'afternoon';
+      else if (/\b(evening|petang|மாலை|晚上)\b/i.test(message)) entities.timePreference = 'afternoon';
+    }
+
     // Anti-invention date guard: applies to NEW booking dates only. For reschedule/cancel/
     // check_appointments the date IDENTIFIES an existing appointment (whose original date may
     // legitimately be in the past), so the year must not be questioned there.
@@ -196,6 +223,7 @@ router.post('/receptionist', verifyAuth(false), aiRateLimit, async (req, res) =>
     // Resolve which action to run
     let actionResult = null;
     let pendingOut = null;
+    let statusReply = null; // set when the turn was a booking-STATUS question
 
     const isConfirmationTurn = confirm && pending;
     const confirmedType = isConfirmationTurn ? pending.type : null;
@@ -276,10 +304,32 @@ router.post('/receptionist', verifyAuth(false), aiRateLimit, async (req, res) =>
       // Execute the consumed, server-trusted payload — the model cannot alter it
       if (consumed.type === 'booking') {
         const b = consumed.payload;
-        const result2 = await require('../services/appointmentTools').bookAppointment({ uid, patientName, date: b.date, time: b.time, doctorId: b.doctorId || null });
-        actionResult = result2.ok
-          ? { action: 'booking_confirmed', appointment: { reference: result2.appointment.reference, clinic: 'CareLingo Demo Clinic (KL)', doctor: result2.appointment.doctorName, department: result2.appointment.department, date: result2.appointment.date, time: result2.appointment.time } }
-          : { action: 'error', code: result2.error, alternatives: result2.alternatives || [] };
+        // Guard: never execute a booking with a missing date or time — that once threw
+        // deep inside the tooling and surfaced as "Unexpected AI error".
+        if (!b?.date || !b?.time) {
+          // Re-propose from what we know so the conversation continues cleanly.
+          const availability = await require('../services/appointmentTools').checkAppointmentAvailability({ date: b?.date, time: b?.time || null });
+          if (availability.error === 'invalid_date' || !b?.date) {
+            actionResult = { action: 'error', code: 'invalid_date' };
+          } else {
+            const issued = pendingStore.createPending(uid, {
+              type: 'booking',
+              payload: { date: availability.date, time: availability.requestedTime || '10:00', doctorId: availability.doctors?.[0]?.id || null },
+            });
+            pendingOut = { nonce: issued.nonce, expiresAt: issued.expiresAt };
+            actionResult = {
+              action: 'confirm_booking',
+              booking: { clinic: 'CareLingo Demo Clinic (KL)', date: availability.date, time: availability.requestedTime || '10:00', available: availability.available === true, alternatives: availability.slotTimes || [], doctors: availability.doctors || [] },
+              pendingNonce: issued.nonce,
+              expiresAt: issued.expiresAt,
+            };
+          }
+        } else {
+          const result2 = await require('../services/appointmentTools').bookAppointment({ uid, patientName, date: b.date, time: b.time, doctorId: b.doctorId || null });
+          actionResult = result2.ok
+            ? { action: 'booking_confirmed', appointment: { reference: result2.appointment.reference, clinic: 'CareLingo Demo Clinic (KL)', doctor: result2.appointment.doctorName, department: result2.appointment.department, date: result2.appointment.date, time: result2.appointment.time } }
+            : { action: 'error', code: result2.error, alternatives: result2.alternatives || [] };
+        }
       } else if (consumed.type === 'cancellation') {
         const t2 = require('../services/appointmentTools');
         const target = await t2.getAppointmentById(uid, consumed.payload.appointmentId);
@@ -307,8 +357,25 @@ router.post('/receptionist', verifyAuth(false), aiRateLimit, async (req, res) =>
       // Normal (non-confirmation) turn: run the intent's tool; proposals create pending state.
       // If the model signalled confirm_action but no proposal is pending (expired/none), treat
       // the message as a NEW request so we never fake success for an action that wasn't proposed.
-      const effectiveIntent = intent === 'confirm_action' ? 'book_appointment' : intent;
-      actionResult = await dispatch({ uid, patientName, intent: effectiveIntent, entities, confirm: false });
+      // Booking-STATUS questions ("so you booked already?", "is it confirmed?") must NOT create
+      // anything — retrieve the real records and answer from them.
+      const asksStatus = /\b(have you booked|did you book|so you booked|already booked|is my appointment|my appointment.*confirm|booking.*confirmed|confirm(ed)?\s*\?*.*yet|berjaya|sudah book|确认了吗|已确认|உறுதி)\b/i.test(message)
+        && !/\b(book|reserve)\b.*\b(for me|please|can you|saya nak|帮我)\b/i.test(message);
+      if (asksStatus && intent !== 'cancel_appointment' && intent !== 'reschedule_appointment') {
+        const mine = await require('../services/appointmentTools').getMyAppointments({ uid });
+        actionResult = { action: 'my_appointments', ...mine };
+        const upcoming = mine.upcoming || [];
+        if (upcoming.length > 0) {
+          const st = require('../services/speechText');
+          const a = upcoming[0];
+          statusReply = `Yes — your appointment is confirmed: ${st.appointmentSummary({ doctor: a.doctorName, date: a.date, time: a.time, clinic: 'CareLingo Demo Clinic (KL)' }, language)} (reference ${a.reference}).`;
+        } else {
+          statusReply = 'No appointment has been booked yet. Tell me the day and time you prefer and I\'ll set it up for you.';
+        }
+      } else {
+        const effectiveIntent = intent === 'confirm_action' ? 'book_appointment' : intent;
+        actionResult = await dispatch({ uid, patientName, intent: effectiveIntent, entities, confirm: false });
+      }
 
       // Stage proposals into the pending store (nonce issued here)
       console.log("[CareLingo AI] staging:", actionResult && actionResult.action);
@@ -396,9 +463,8 @@ router.post('/receptionist', verifyAuth(false), aiRateLimit, async (req, res) =>
     // previously re-invented dates/times/doctors — that path is removed entirely for these
     // actions so the spoken and displayed facts always match the proposal and Firestore.
     // The LLM's first-turn reply is still used for conversational intents (smalltalk etc.).
-    let finalReply = reply;
-    const factActions = new Set([
-      'confirm_booking', 'booking_confirmed', 'cancel_done', 'reschedule_done',
+    let finalReply = statusReply || reply;
+    const factActions = new Set([      'confirm_booking', 'booking_confirmed', 'cancel_done', 'reschedule_done',
       'slot_taken', 'queue_status', 'checked_in', 'scanned_read', 'scanned_list',
       'confirm_cancel', 'confirm_reschedule', 'confirm_reschedule_pending', 'error',
     ]);
@@ -463,6 +529,9 @@ router.post('/receptionist', verifyAuth(false), aiRateLimit, async (req, res) =>
           const honest = {
             no_appointment: 'You don\'t have any upcoming appointments to change right now. I can book a new one for you if you tell me the date and time.',
             no_appointments: 'You don\'t have any upcoming appointments to change right now.',
+            invalid_date: 'I couldn\'t understand that date. Could you tell me the day and time again — for example "Friday morning" or "December 23 at 10 AM"?',
+            invalid_date_time: 'I need both a date and a time to do that. For example: "Friday at 10 AM".',
+            past_date: 'That date has already passed. Please choose a future date.',
           };
           if (honest[a.code]) { finalReply = honest[a.code]; usedTemplate = true; }
           break;

@@ -40,6 +40,7 @@ export default function ReceptionistPage() {
   const [voiceActivated, setVoiceActivated] = useState(() => sessionStorage.getItem('cl_voice_activated') === 'yes');
   const [showDiagnostics, setShowDiagnostics] = useState(false);
   const [taskLabel, setTaskLabel] = useState(null); // operation-specific processing text
+  const [retryText, setRetryText] = useState(null); // last error message for the Retry button
   const logRef = useRef(null);
   const historyRef = useRef([]);
   const busyRef = useRef(false);
@@ -282,11 +283,18 @@ export default function ReceptionistPage() {
         setTaskLabel('Completing your request…');
         setState('performing');
       }
+      setRetryText(null); // success clears the retry affordance
       speakReply(result.reply, result.replyLanguage);
     } catch (err) {
+      // Error recovery: keep the transcript + task context, explain simply, offer a
+      // one-tap retry, and SPEAK the explanation aloud (voice-first users).
       setState('error');
-      addMessage('ai', `⚠️ ${err.message || 'Something went wrong. Please try again.'}`);
-      setTimeout(() => setState('idle'), 2500);
+      const msg = err.message || 'Something went wrong. Please try again.';
+      addMessage('ai', `⚠️ ${msg}`);
+      historyRef.current.push({ role: 'ai', text: `⚠️ ${msg}` });
+      setLastAiText(msg);
+      setRetryText(msg);
+      if (autoSpeak && tts) tts.speak(msg, { lang: language || 'en' }); else setState('idle');
     } finally {
       busyRef.current = false;
       setTaskLabel(null);
@@ -454,6 +462,22 @@ export default function ReceptionistPage() {
       {notice && <div className="notice" style={{ marginBottom: '1rem' }}>{notice}</div>}
 
       <Receptionist state={state} taskLabel={taskLabel} />
+      {retryText && (
+        <div style={{ display: 'flex', justifyContent: 'center', margin: '0.4rem 0' }}>
+          <button
+            className="btn btn-secondary"
+            style={{ minHeight: 48 }}
+            onClick={() => {
+              // Retry resends the patient's LAST message (transcript preserved in history)
+              const lastUser = [...historyRef.current].reverse().find((m) => m.role === 'user');
+              setRetryText(null);
+              if (lastUser) submitMessageRef.current(lastUser.text);
+            }}
+          >
+            🔄 Retry last request
+          </button>
+        </div>
+      )}
       <div style={{ display: 'flex', justifyContent: 'center', margin: '0.8rem 0 1.2rem' }}>
         <VoiceWave active={state === 'listening' || state === 'speaking'} />
       </div>
