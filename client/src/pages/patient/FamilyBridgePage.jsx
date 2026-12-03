@@ -16,12 +16,16 @@ import {
 } from '../../services/familyBridgeClient';
 
 const PERMISSION_LABELS = {
-  view_appointments: 'See upcoming appointments',
+  view_appointments: 'See my upcoming appointments',
+  view_appointment_history: 'See my appointment history',
   book_appointments: 'Book appointments for me',
   reschedule_appointments: 'Reschedule appointments for me',
   cancel_appointments: 'Cancel appointments for me',
   view_queue: 'See my queue number',
   view_scanned_appointments: 'See my scanned appointment cards',
+  manage_reminders: 'Set appointment reminders for me',
+  receive_reminders: 'Receive appointment reminders',
+  receive_queue_updates: 'Receive queue alerts',
   receive_assistance_requests: 'Receive my requests for help',
 };
 
@@ -72,6 +76,7 @@ export default function FamilyBridgePage() {
   const [assistanceMsg, setAssistanceMsg] = useState('');
   const [sentNote, setSentNote] = useState(null); // {ok, text}
   const [busy, setBusy] = useState(false);
+  const [revokeTarget, setRevokeTarget] = useState(null); // link awaiting revoke confirmation
 
   // Realtime links (fallback to one-shot fetch when Firebase is off)
   useEffect(() => {
@@ -119,6 +124,7 @@ export default function FamilyBridgePage() {
     setBusy(true);
     try {
       await updateFamilyLinkStatus(linkId, status);
+      if (status === 'revoked') setRevokeTarget(null);
       await getFamilyLinksForPatient().catch(() => {});
     } catch (e) { setError(e.message); }
     setBusy(false);
@@ -253,7 +259,7 @@ export default function FamilyBridgePage() {
               >
                 ⚙️ Choose what they can do
               </button>
-              <button className="btn btn-danger" style={{ minHeight: 44 }} disabled={busy} onClick={() => setStatus(link.id, 'revoked')}>🚫 Remove</button>
+              <button className="btn btn-danger" style={{ minHeight: 44 }} disabled={busy} onClick={() => setRevokeTarget(link)}>🚫 Remove</button>
             </div>
             {showPermissions === link.id && (
               <div style={{ marginTop: 12, borderTop: '1px solid var(--line)', paddingTop: 12 }}>
@@ -388,6 +394,24 @@ export default function FamilyBridgePage() {
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* Revoke confirmation */}
+      {revokeTarget && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 50, padding: '1rem' }} onClick={() => !busy && setRevokeTarget(null)}>
+          <div className="card" style={{ maxWidth: 440, width: '100%' }} onClick={(e) => e.stopPropagation()}>
+            <h3>🚫 Remove {revokeTarget.caregiverName || 'this family member'}?</h3>
+            <div className="notice" style={{ margin: '0.5rem 0 0.8rem', borderColor: '#fecaca', background: '#fef2f2' }}>
+              They will immediately lose ALL access: they can no longer see your appointments,
+              queue, scanned cards or receive your help requests. Their dashboard will clear
+              automatically. Your appointments and history are not deleted.
+            </div>
+            <div style={{ display: 'flex', gap: '0.5rem' }}>
+              <button className="btn btn-danger" disabled={busy} onClick={() => setStatus(revokeTarget.id, 'revoked')}>Yes, remove access</button>
+              <button className="btn btn-ghost" onClick={() => setRevokeTarget(null)} disabled={busy}>Keep access</button>
+            </div>
+          </div>
         </div>
       )}
 

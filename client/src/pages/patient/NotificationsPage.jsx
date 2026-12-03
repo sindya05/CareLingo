@@ -3,7 +3,7 @@ import { useAuth } from '../../context/AuthContext';
 import DemoBanner from '../../components/DemoBanner';
 import { db, firebaseReady } from '../../firebase/config';
 import {
-  collection, query, where, orderBy, onSnapshot, updateDoc, doc, serverTimestamp,
+  collection, query, where, onSnapshot, updateDoc, doc, serverTimestamp,
 } from 'firebase/firestore';
 
 const ICONS = {
@@ -31,15 +31,19 @@ export default function NotificationsPage() {
 
   useEffect(() => {
     if (!firebaseReady || !user?.uid) { setLoading(false); return; }
+    // orderBy('createdAt') is omitted: documents with a server-timestamp field can be
+    // invisible to indexed ordered queries until the timestamp resolves; recipientUid
+    // is equality-filtered (no composite index needed) and sorted client-side below.
     const q = query(
       collection(db, 'notifications'),
-      where('recipientUid', '==', user.uid),
-      orderBy('createdAt', 'desc')
+      where('recipientUid', '==', user.uid)
     );
     const unsub = onSnapshot(q, (snap) => {
-      setItems(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      const rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      rows.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+      setItems(rows);
       setLoading(false);
-    }, () => setLoading(false));
+    }, (e) => { console.error('[CareLingo] notifications listener:', e.message); setLoading(false); });
     return unsub;
   }, [user?.uid]);
 
