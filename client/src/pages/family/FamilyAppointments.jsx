@@ -2,10 +2,12 @@ import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import DemoBanner from '../../components/DemoBanner';
+import { db, firebaseReady } from '../../firebase/config';
+import { collection, query, where, onSnapshot } from 'firebase/firestore';
 import {
   getLinkedPatients, getPatientAppointments, getPatientQueue,
   bookForPatient, reschedulePatientAppointment, cancelPatientAppointment,
-  listAssistanceRequests, setAssistanceRequestStatus, checkAvailability,
+  setAssistanceRequestStatus, checkAvailability,
 } from '../../services/familyBridgeClient';
 
 const ASSISTANCE_STATUS_LABELS = {
@@ -56,16 +58,23 @@ export default function FamilyAppointments() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Assistance requests — live via Firestore
+  useEffect(() => {
+    if (!firebaseReady || !user?.uid) return;
+    const q = query(collection(db, 'assistanceRequests'), where('recipients', 'array-contains', user.uid));
+    const unsub = onSnapshot(q, (snap) => {
+      const rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      rows.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+      setRequests(rows);
+    }, () => {});
+    return unsub;
+  }, [user?.uid]);
+
   const loadPatientData = useCallback(async (patientUid, currentTab) => {
     setError('');
     try {
-      const [apptData, reqData] = await Promise.all([
-        getPatientAppointments(patientUid).catch((e) => ({ error: e })),
-        listAssistanceRequests('caregiver').catch(() => ({ requests: [] })),
-      ]);
-      if (apptData.error) throw apptData.error;
+      const apptData = await getPatientAppointments(patientUid);
       setAppts({ upcoming: apptData.upcoming || [], past: apptData.past || [] });
-      setRequests(reqData.requests || []);
       if (currentTab === 'queue') {
         const q = await getPatientQueue(patientUid);
         setQueue(q.queue || null);
@@ -137,11 +146,10 @@ export default function FamilyAppointments() {
     setBusy(false);
   };
 
-  const setReqStatus = async (id, status) => {
+  const setReqStatus = async (id, status, response) => {
     setBusy(true);
     try {
-      await setAssistanceRequestStatus(id, status, 'caregiver');
-      loadPatientData(selected, tab);
+      await setAssistanceRequestStatus(id, status, 'caregiver', response);
     } catch (e) { setNotice('⚠️ ' + e.message); }
     setBusy(false);
   };
@@ -275,15 +283,16 @@ export default function FamilyAppointments() {
             <div className="card" style={{ marginBottom: '0.8rem' }} key={r.id}>
               <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
                 <div>
-                  <div style={{ fontWeight: 700 }}>{(r.type || 'other').replace(/_/g, ' ')}</div>
+                  <div style={{ fontWeight: 700 }}>{r.patientName || 'Patient'} — {(r.type || 'other').replace(/_/g, ' ')}</div>
                   <div style={{ color: 'var(--muted)', fontSize: '0.92rem' }}>{r.message || 'No message added.'}</div>
+                  {r.response && <div style={{ color: 'var(--teal-700)', fontSize: '0.92rem' }}>💬 You replied: {r.response}</div>}
                 </div>
                 <span className="badge">{ASSISTANCE_STATUS_LABELS[r.status] || r.status}</span>
               </div>
-              {(r.status === 'pending' || r.status === 'in_progress') && (
-                <div style={{ display: 'flex', gap: '0.5rem', marginTop: 10 }}>
+              {['pending', 'acknowledged', 'in_progress'].includes(r.status) && (
+                <div style={{ display: 'flex', gap: '0.5rem', marginTop: 10, flexWrap: 'wrap' }}>
                   {r.status === 'pending' && <button className="btn btn-secondary" style={{ minHeight: 44 }} disabled={busy} onClick={() => setReqStatus(r.id, 'acknowledged')}>👁 Acknowledge</button>}
-                  <button className="btn btn-primary" style={{ minHeight: 44 }} disabled={busy} onClick={() => setReqStatus(r.id, 'in_progress')}>🛠 Start helping</button>
+                  {r.status !== 'in_progress' && <button className="btn btn-primary" style={{ minHeight: 44 }} disabled={busy} onClick={() => setReqStatus(r.id, 'in_progress')}>🛠 Start helping</button>}
                   <button className="btn btn-secondary" style={{ minHeight: 44 }} disabled={busy} onClick={() => setReqStatus(r.id, 'completed')}>✅ Mark done</button>
                 </div>
               )}

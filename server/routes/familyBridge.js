@@ -11,7 +11,7 @@ function respondError(res, code, message) {
     no_active_link: 403, invitation_not_found: 404, invitation_already_used: 409,
     invitation_invalid: 400, invitation_expired: 400, link_already_exists: 409,
     cannot_link_self: 400, invalid_relationship: 400, invalid_status: 400,
-    invalid_type: 400, permission_denied: 403,
+    invalid_type: 400, permission_denied: 403, no_eligible_recipient: 409,
   };
   return res.status(statusMap[code] || 400).json({ error: message || code, code });
 }
@@ -121,11 +121,13 @@ router.get('/assistance', verifyAuth(false), async (req, res) => {
 });
 
 router.put('/assistance/:id/status', verifyAuth(false), async (req, res) => {
-  const { status } = req.body || {};
+  const { status, response } = req.body || {};
   const role = req.query.role === 'caregiver' ? 'caregiver' : 'patient';
-  const r = await fb.updateAssistanceRequest({ uid: req.user.uid, requestId: req.params.id, status, role });
+  const updates = {};
+  if (status !== undefined) updates.status = status;
+  if (response !== undefined) updates.response = response;
+  const r = await fb.updateAssistanceRequest({ uid: req.user.uid, requestId: req.params.id, updates, role });
   if (!r.ok) return respondError(res, r.error);
   res.json(r);
 });
-
 module.exports = router;

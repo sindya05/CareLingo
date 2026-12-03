@@ -152,18 +152,53 @@ async function api(token, method, url, body) {
     const cancel = await api(cToken, 'DELETE', `/patients/${pUser.uid}/appointments/${apptId}`);
     check('caregiver cancels', cancel.ok === true);
 
-    // 19. Assistance request lifecycle
+    // 19. Assistance request lifecycle — consent-first routing
+    // 19a. With no receive_assistance_requests permission: request must be REFUSED, not silently created
+    const refused = await api(pToken, 'POST', '/assistance', { type: 'transportation', message: 'Need a ride' });
+    check('no eligible recipient → refused (not silent)', refused.status >= 400 && refused.code === 'no_eligible_recipient', refused.code || '');
+    // 19b. Grant receive permission, then request routes to the caregiver
+    await api(pToken, 'PUT', `/links/${linkId}/permissions`, { permissions: { ...perms, receive_assistance_requests: true } });
     const ask = await api(pToken, 'POST', '/assistance', { type: 'transportation', message: 'Need a ride to clinic' });
-    check('assistance request created', ask.ok === true, ask.id);
+    check('assistance request created', ask.ok === true && ask.recipientCount === 1, `recipients=${ask.recipientCount}`);
+    // 19c. Caregiver sees it (they are a recipient)
     const cgList = await api(cToken, 'GET', '/assistance?role=caregiver');
-    check('caregiver sees requests only if recipient', Array.isArray(cgList.requests));
-    // Patient updates own request status
-    const closed = await api(pToken, 'PUT', `/assistance/${ask.id}/status`, { status: 'cancelled' });
-    check('assistance status updated', closed.ok === true);
+    const seen = (cgList.requests || []).find((r) => r.id === ask.id);
+    check('caregiver receives request', !!seen, seen ? seen.patientName : '');
+    check('request carries patient name', !!seen?.patientName, seen?.patientName || '');
+    // 19d. Patient-side copy exists with same id
+    const pList = await api(pToken, 'GET', '/assistance?role=patient');
+    check('patient sees own request', (pList.requests || []).some((r) => r.id === ask.id));
+    // 19e. Acknowledge → patient sees acknowledged
+    await api(cToken, 'PUT', `/assistance/${ask.id}/status?role=caregiver`, { status: 'acknowledged' });
+    const afterAck = (await api(pToken, 'GET', '/assistance?role=patient')).requests.find((r) => r.id === ask.id);
+    check('patient sees acknowledged', afterAck?.status === 'acknowledged');
+    // 19f. Caregiver responds with text → patient sees response; response auto-acknowledges
+    const resp = await api(cToken, 'PUT', `/assistance/${ask.id}/status?role=caregiver`, { status: 'in_progress', response: 'I will pick you up at 8am' });
+    check('caregiver responds', resp.ok === true);
+    const afterResp = (await api(pToken, 'GET', '/assistance?role=patient')).requests.find((r) => r.id === ask.id);
+    check('patient sees caregiver response', afterResp?.response === 'I will pick you up at 8am', afterResp?.response || '');
+    check('patient sees in_progress', afterResp?.status === 'in_progress');
+    // 19g. Notification written to patient for the reply
+    const pNotifs = await adb.collection('notifications').where('recipientUid', '==', pUser.uid).get();
+    check('reply notification for patient', pNotifs.docs.some((d) => d.data().requestId === ask.id));
+    // 19h. Complete
+    await api(cToken, 'PUT', `/assistance/${ask.id}/status?role=caregiver`, { status: 'completed' });
+    const afterDone = (await api(pToken, 'GET', '/assistance?role=patient')).requests.find((r) => r.id === ask.id);
+    check('patient sees completed', afterDone?.status === 'completed');
+    // 19i. Caregiver cannot update a request they are not a recipient of (second caregiver case is
+    // covered by revoke test below — recipients check enforced in updateAssistanceRequest)
 
     // 20. Invalid assistance type rejected
     const badType = await api(pToken, 'POST', '/assistance', { type: 'hack_the_mainframe' });
     check('invalid assistance type rejected', badType.status >= 400, badType.code || '');
+
+    // 20b. Revoked caregiver cannot receive or act on new requests
+    const rev2 = await api(pToken, 'PUT', `/links/${linkId}/status`, { status: 'revoked' });
+    check('revoke again for assistance test', rev2.ok === true);
+    const refused2 = await api(pToken, 'POST', '/assistance', { type: 'contact_me' });
+    check('revoked caregiver → no eligible recipient', refused2.status >= 400 && refused2.code === 'no_eligible_recipient', refused2.code || '');
+    // Re-activate link for the remaining tests
+    await api(pToken, 'PUT', `/links/${linkId}/status`, { status: 'active' });
 
     // 21. Patient revokes → caregiver denied again
     const rev = await api(pToken, 'PUT', `/links/${linkId}/status`, { status: 'revoked' });

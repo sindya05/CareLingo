@@ -1,12 +1,17 @@
 import { useEffect, useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
+import { useApp } from '../../context/AppContext';
 import DemoBanner from '../../components/DemoBanner';
+import { db, firebaseReady } from '../../firebase/config';
+import { doc, onSnapshot, collection, query, where } from 'firebase/firestore';
+import { useCareLingoTts } from '../../hooks/useCareLingoVoice';
 import {
   createFamilyInvitation,
-  getFamilyLinksForPatient,
   updateFamilyLinkStatus,
   updateFamilyPermissions,
   createAssistanceRequest,
+  setAssistanceRequestStatus,
+  getFamilyLinksForPatient,
   listAssistanceRequests,
 } from '../../services/familyBridgeClient';
 
@@ -17,6 +22,7 @@ const PERMISSION_LABELS = {
   cancel_appointments: 'Cancel appointments for me',
   view_queue: 'See my queue number',
   view_scanned_appointments: 'See my scanned appointment cards',
+  receive_assistance_requests: 'Receive my requests for help',
 };
 
 const RELATIONSHIP_LABELS = {
@@ -34,12 +40,27 @@ const ASSISTANCE_TYPES = [
   ['other', '❓ Other assistance'],
 ];
 
-const ASSISTANCE_STATUS_LABELS = {
-  pending: 'Waiting for reply', in_progress: 'Being handled', done: 'Done', rejected: 'Declined',
+const STATUS_LABELS = {
+  pending: 'Waiting for reply',
+  acknowledged: 'Acknowledged',
+  in_progress: 'In progress',
+  completed: 'Completed',
+  cancelled: 'Cancelled',
 };
+
+function timeAgo(ts) {
+  if (!ts?.seconds) return '';
+  const s = Math.floor(Date.now() / 1000 - ts.seconds);
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} hr ago`;
+  return `${Math.floor(s / 86400)} d ago`;
+}
 
 export default function FamilyBridgePage() {
   const { user } = useAuth();
+  const { language } = useApp();
+  const tts = useCareLingoTts({ language: language || 'en' });
   const [links, setLinks] = useState([]);
   const [requests, setRequests] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -49,24 +70,42 @@ export default function FamilyBridgePage() {
   const [permissionDraft, setPermissionDraft] = useState({});
   const [assistanceType, setAssistanceType] = useState(null);
   const [assistanceMsg, setAssistanceMsg] = useState('');
-  const [assistanceSent, setAssistanceSent] = useState(false);
+  const [sentNote, setSentNote] = useState(null); // {ok, text}
   const [busy, setBusy] = useState(false);
 
-  const load = async () => {
-    try {
-      const [linkData, reqData] = await Promise.all([
-        getFamilyLinksForPatient(),
-        listAssistanceRequests('patient').catch(() => ({ requests: [] })),
-      ]);
-      setLinks(linkData.links || []);
-      setRequests(reqData.requests || []);
-      setError('');
-    } catch (e) {
-      setError(e.message);
+  // Realtime links (fallback to one-shot fetch when Firebase is off)
+  useEffect(() => {
+    if (!firebaseReady || !user?.uid) {
+      getFamilyLinksForPatient().then((d) => { setLinks(d.links || []); setLoading(false); })
+        .catch((e) => { setError(e.message); setLoading(false); });
+      return;
     }
-    setLoading(false);
-  };
-  useEffect(() => { load(); }, []);
+    const q = query(collection(db, 'familyLinks'), where('patientUid', '==', user.uid));
+    const unsub = onSnapshot(q, (snap) => {
+      setLinks(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      setLoading(false);
+    }, (e) => { setError(e.message); setLoading(false); });
+    return unsub;
+  }, [user?.uid]);
+
+  // Realtime assistance requests
+  useEffect(() => {
+    if (!firebaseReady || !user?.uid) {
+      listAssistanceRequests('patient').then((d) => setRequests(d.requests || []))
+        .catch(() => setRequests([]));
+      return;
+    }
+    const q = query(collection(db, 'assistanceRequests'), where('patientUid', '==', user.uid));
+    const unsub = onSnapshot(q, (snap) => {
+      const rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      rows.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+      setRequests(rows);
+    }, () => {});
+    return unsub;
+  }, [user?.uid]);
+
+  const active = links.filter((l) => l.status === 'active');
+  const pending = links.filter((l) => l.status === 'pending');
 
   const generateInvitation = async () => {
     setError('');
@@ -80,7 +119,7 @@ export default function FamilyBridgePage() {
     setBusy(true);
     try {
       await updateFamilyLinkStatus(linkId, status);
-      await load();
+      await getFamilyLinksForPatient().catch(() => {});
     } catch (e) { setError(e.message); }
     setBusy(false);
   };
@@ -90,26 +129,41 @@ export default function FamilyBridgePage() {
     try {
       await updateFamilyPermissions(linkId, permissionDraft);
       setShowPermissions(null);
-      await load();
     } catch (e) { setError(e.message); }
     setBusy(false);
   };
 
   const sendAssistance = async () => {
     setBusy(true);
+    setError('');
     try {
       await createAssistanceRequest({ type: assistanceType, message: assistanceMsg });
-      setAssistanceSent(true);
+      setSentNote({ ok: true, text: 'Request sent — your family will be notified straight away.' });
       setAssistanceType(null);
       setAssistanceMsg('');
-      await load();
-      setTimeout(() => setAssistanceSent(false), 4000);
-    } catch (e) { setError(e.message); }
+    } catch (e) {
+      if (e.code === 'no_eligible_recipient') {
+        setSentNote({
+          ok: false,
+          text: 'No family member can receive this request yet. Open “Choose what they can do” for a family member and tick “Receive my requests for help”, then send it again.',
+        });
+      } else {
+        setError(e.message);
+      }
+    }
     setBusy(false);
+    setTimeout(() => setSentNote(null), 8000);
   };
 
-  const pending = links.filter((l) => l.status === 'pending');
-  const active = links.filter((l) => l.status === 'active');
+  const speakReply = (r) => {
+    const label = ASSISTANCE_TYPES.find(([t]) => t === r.type)?.[1] || r.type;
+    const status = STATUS_LABELS[r.status] || r.status;
+    const text = r.response
+      ? `Your family replied about "${label}": ${r.response}. Status: ${status}.`
+      : `Your request "${label}" is ${status}. No reply yet.`;
+    tts.stop();
+    tts.speak(text);
+  };
 
   return (
     <div className="page" style={{ maxWidth: 680 }}>
@@ -171,6 +225,7 @@ export default function FamilyBridgePage() {
       )}
       {active.map((link) => {
         const perms = Object.keys(PERMISSION_LABELS).filter((p) => link.permissions?.[p]);
+        const canReceive = !!link.permissions?.receive_assistance_requests;
         return (
           <div className="card" style={{ marginBottom: '0.9rem' }} key={link.id}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
@@ -185,6 +240,11 @@ export default function FamilyBridgePage() {
               </div>
               <span className="badge badge-ok">Connected</span>
             </div>
+            {!canReceive && (
+              <div className="notice" style={{ marginTop: 8, fontSize: '0.9rem' }}>
+                💡 They cannot receive your help requests yet — tick “Receive my requests for help” below.
+              </div>
+            )}
             <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: 10 }}>
               <button
                 className="btn btn-secondary"
@@ -248,21 +308,53 @@ export default function FamilyBridgePage() {
                   style={{ marginBottom: 8, width: '100%' }}
                 />
                 <button className="btn btn-primary" disabled={busy} onClick={sendAssistance}>📤 Send request</button>
-                {assistanceSent && <span className="badge badge-ok" style={{ marginLeft: 10 }}>Sent ✓</span>}
+              </div>
+            )}
+            {sentNote && (
+              <div className="notice" style={{
+                marginTop: 10,
+                borderColor: sentNote.ok ? '#bbf7d0' : '#fde68a',
+                background: sentNote.ok ? '#f0fdf4' : '#fffbeb',
+                color: sentNote.ok ? '#166534' : '#92400e',
+              }}>
+                {sentNote.ok ? '✅ ' : '💡 '}{sentNote.text}
               </div>
             )}
           </>
         )}
       </div>
 
-      {/* My assistance requests */}
+      {/* My assistance requests — live status + caregiver replies */}
       {requests.length > 0 && (
         <div className="card" style={{ marginTop: '1.2rem' }}>
           <h3>📋 My help requests</h3>
           {requests.map((r) => (
-            <div key={r.id} style={{ padding: '0.5rem 0', borderBottom: '1px solid var(--line)', display: 'flex', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap' }}>
-              <span>{ASSISTANCE_TYPES.find(([t]) => t === r.type)?.[1] || r.type}{r.message ? ` — “${r.message}”` : ''}</span>
-              <span className="badge">{ASSISTANCE_STATUS_LABELS[r.status] || r.status}</span>
+            <div key={r.id} style={{ padding: '0.6rem 0', borderBottom: '1px solid var(--line)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap' }}>
+                <span>
+                  {ASSISTANCE_TYPES.find(([t]) => t === r.type)?.[1] || r.type}
+                  {r.message ? ` — “${r.message}”` : ''}
+                </span>
+                <span className={`badge ${r.status === 'completed' ? 'badge-ok' : ''}`}>{STATUS_LABELS[r.status] || r.status}</span>
+              </div>
+              {r.response && (
+                <div style={{ marginTop: 6, padding: '0.5rem 0.7rem', background: 'var(--bg, #f0f9ff)', borderRadius: 8, fontSize: '0.95rem' }}>
+                  💬 <strong>Family reply:</strong> {r.response} <span style={{ color: 'var(--muted)', fontSize: '0.85rem' }}>· {timeAgo(r.updatedAt)}</span>
+                </div>
+              )}
+              <div style={{ display: 'flex', gap: '0.5rem', marginTop: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                {r.response && (
+                  <button className="btn btn-ghost" style={{ padding: '0.3rem 0.8rem', minHeight: 40 }} onClick={() => speakReply(r)}>
+                    🔊 Listen to reply
+                  </button>
+                )}
+                {(r.status === 'pending' || r.status === 'acknowledged' || r.status === 'in_progress') && (
+                  <button className="btn btn-ghost" style={{ padding: '0.3rem 0.8rem', minHeight: 40 }} onClick={async () => { await setAssistanceRequestStatus(r.id, 'cancelled', 'patient'); }}>
+                    Cancel request
+                  </button>
+                )}
+                <span style={{ color: 'var(--muted)', fontSize: '0.85rem' }}>{timeAgo(r.createdAt)}</span>
+              </div>
             </div>
           ))}
         </div>

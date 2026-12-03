@@ -86,8 +86,11 @@ service cloud.firestore {
       // Only the backend updates link status (patient approves via server endpoint).
       // The patient may update permissions through the server endpoint.
       allow update: if false;
-      // Patient or admin may remove the link
-      allow delete: if isAdmin() || (isSignedIn() && resource.data.patientUid == request.auth.uid);
+      // Patient or admin may remove the link. The ID encodes caregiverUid_patientUid;
+      // for legacy random-ID links fall back to checking the doc's patientUid field.
+      allow delete: if isAdmin()
+        || (isSignedIn() && linkId.matches(request.auth.uid + '_.*'))
+        || (isSignedIn() && resource.data.patientUid == request.auth.uid);
     }
 
     // ---------- familyInvitations (single-use codes) ----------

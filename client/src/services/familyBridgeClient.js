@@ -62,11 +62,20 @@ export async function listAssistanceRequests(role = 'patient') {
   return authedFetch(`/api/family/assistance?role=${encodeURIComponent(role)}`);
 }
 
-export async function setAssistanceRequestStatus(id, status, role = 'patient') {
-  return authedFetch(`/api/family/assistance/${encodeURIComponent(id)}/status`, {
+export async function setAssistanceRequestStatus(id, status, role = 'patient', response) {
+  return authedFetch(`/api/family/assistance/${encodeURIComponent(id)}/status?role=${encodeURIComponent(role)}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ status }),
+    body: JSON.stringify({ status, ...(response !== undefined ? { response } : {}) }),
+  });
+}
+
+/** Send only a response text (auto-acknowledges a pending request server-side). */
+export async function respondToAssistanceRequest(id, response, role = 'caregiver') {
+  return authedFetch(`/api/family/assistance/${encodeURIComponent(id)}/status?role=${encodeURIComponent(role)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ response }),
   });
 }
 

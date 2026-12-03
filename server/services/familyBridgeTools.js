@@ -134,8 +134,10 @@ async function redeemFamilyInvitation({ uid, code, relationship }) {
     // Mark invitation as used
     tx.update(invDoc.ref, { used: true, usedBy: uid, usedAt: FieldValue.serverTimestamp() });
 
-    // Create pending family link (patient must approve)
-    const linkRef = db().collection('familyLinks').doc();
+    // Create pending family link (patient must approve). The doc ID encodes both
+    // parties (caregiverUid_patientUid) — the security rules use this to grant
+    // linked-caregiver reads of the patient's users/patients/appointments docs.
+    const linkRef = db().collection('familyLinks').doc(`${uid}_${inv.patientUid}`);
     tx.set(linkRef, {
       patientUid: inv.patientUid,
       caregiverUid: uid,
@@ -310,32 +312,52 @@ const ASSISTANCE_STATUSES = ['pending', 'acknowledged', 'in_progress', 'complete
 
 async function createAssistanceRequest({ uid, type, message, caregiverUid }) {
   if (!ASSISTANCE_TYPES.includes(type)) return { ok: false, error: 'invalid_type' };
+
+  // Eligible recipients: the named caregiver (if authorised), else ALL active caregivers
+  // holding the receive_assistance_requests permission granted by the patient.
+  const links = await db().collection('familyLinks')
+    .where('patientUid', '==', uid).where('status', '==', 'active').get();
+
+  let eligible = [];
+  if (caregiverUid) {
+    const target = links.docs.find((d) => d.data().caregiverUid === caregiverUid
+      && d.data().permissions?.receive_assistance_requests);
+    if (target) eligible = [{ caregiverUid, linkId: target.id }];
+  } else {
+    eligible = links.docs
+      .filter((d) => d.data().permissions?.receive_assistance_requests)
+      .map((d) => ({ caregiverUid: d.data().caregiverUid, linkId: d.id }));
+  }
+  if (eligible.length === 0) {
+    // Never create a silent, undeliverable request — tell the patient instead
+    return { ok: false, error: 'no_eligible_recipient' };
+  }
+
   const ref = db().collection('assistanceRequests').doc();
-  const recipients = caregiverUid ? [caregiverUid] : [];
   await ref.set({
     patientUid: uid,
     type,
-    message: typeof message === 'string' ? message.slice(0, 500) : null,
-    recipients,
+    message: typeof message === 'string' && message.trim() ? message.trim().slice(0, 500) : null,
+    recipients: eligible.map((e) => e.caregiverUid),
     status: 'pending',
+    response: null,
     createdAt: FieldValue.serverTimestamp(),
     updatedAt: FieldValue.serverTimestamp(),
   });
-  // Notify authorised family members
-  const links = await db().collection('familyLinks')
-    .where('patientUid', '==', uid).where('status', '==', 'active').get();
-  for (const d of links.docs) {
-    if (d.data().permissions?.receive_assistance_requests) {
-      await db().collection('notifications').add({
-        recipientUid: d.data().caregiverUid,
-        type: 'assistance_request',
-        title: 'Family assistance request',
-        body: `Your family member requested help: ${type.replace(/_/g, ' ')}.`,
-        read: false, createdAt: FieldValue.serverTimestamp(),
-      });
-    }
+  // Real-time notifications to each eligible caregiver
+  const typeLabel = type.replace(/_/g, ' ');
+  for (const e of eligible) {
+    await db().collection('notifications').add({
+      recipientUid: e.caregiverUid,
+      type: 'assistance_request',
+      title: 'New assistance request',
+      body: `${typeLabel}${message ? ': ' + message.trim().slice(0, 80) : ''}`,
+      requestId: ref.id,
+      read: false,
+      createdAt: FieldValue.serverTimestamp(),
+    });
   }
-  return { ok: true, id: ref.id };
+  return { ok: true, id: ref.id, recipientCount: eligible.length };
 }
 
 async function getAssistanceRequests({ uid, role }) {
@@ -347,19 +369,71 @@ async function getAssistanceRequests({ uid, role }) {
     snap = await db().collection('assistanceRequests')
       .where('patientUid', '==', uid).get();
   }
-  return snap.docs.map((d) => ({ id: d.id, ...d.data() }))
+  const rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
     .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+  // Attach patient names so the caregiver UI can display who is asking
+  const nameCache = {};
+  for (const r of rows) {
+    if (nameCache[r.patientUid] === undefined) {
+      try {
+        const u = await getAuth().getUser(r.patientUid);
+        nameCache[r.patientUid] = u.displayName || u.email;
+      } catch { nameCache[r.patientUid] = null; }
+    }
+    r.patientName = nameCache[r.patientUid];
+  }
+  return rows;
 }
 
-async function updateAssistanceRequest({ uid, requestId, status, role }) {
-  if (!ASSISTANCE_STATUSES.includes(status)) return { ok: false, error: 'invalid_status' };
+async function updateAssistanceRequest({ uid, requestId, updates, role }) {
+  // updates: { status?, response? } — caregiver may set status and/or a response text
   const ref = db().collection('assistanceRequests').doc(requestId);
   const snap = await ref.get();
   if (!snap.exists) return { ok: false, error: 'not_found' };
   const data = snap.data();
   if (role === 'caregiver' && !data.recipients?.includes(uid)) return { ok: false, error: 'forbidden' };
   if (role === 'patient' && data.patientUid !== uid) return { ok: false, error: 'forbidden' };
-  await ref.update({ status, updatedAt: FieldValue.serverTimestamp(), respondedAt: FieldValue.serverTimestamp() });
+
+  const patch = { updatedAt: FieldValue.serverTimestamp(), respondedAt: FieldValue.serverTimestamp() };
+  if (updates.status !== undefined) {
+    if (!ASSISTANCE_STATUSES.includes(updates.status)) return { ok: false, error: 'invalid_status' };
+    patch.status = updates.status;
+  }
+  if (updates.response !== undefined) {
+    patch.response = typeof updates.response === 'string' && updates.response.trim()
+      ? updates.response.trim().slice(0, 300) : null;
+    if (patch.response && data.status === 'pending') patch.status = 'acknowledged';
+  }
+  await ref.update(patch);
+
+  // Notify the other party so both sides stay in sync
+  if (role === 'caregiver') {
+    const responderName = (await getAuth().getUser(uid).catch(() => null))?.displayName || 'Your family member';
+    await db().collection('notifications').add({
+      recipientUid: data.patientUid,
+      type: 'assistance_update',
+      title: 'Family replied to your request',
+      body: patch.response
+        ? `${responderName}: ${patch.response.slice(0, 80)}`
+        : `Status: ${String(patch.status || '').replace(/_/g, ' ')}.`,
+      requestId,
+      read: false,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+  } else if (patch.status && patch.status !== data.status) {
+    // Patient changed status (e.g. cancelled) — inform recipient caregivers
+    for (const cg of data.recipients || []) {
+      await db().collection('notifications').add({
+        recipientUid: cg,
+        type: 'assistance_update',
+        title: 'Assistance request updated',
+        body: `The patient marked the request as ${patch.status.replace(/_/g, ' ')}.`,
+        requestId,
+        read: false,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+    }
+  }
   return { ok: true };
 }
 
