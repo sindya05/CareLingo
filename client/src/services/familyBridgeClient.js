@@ -84,16 +84,18 @@ export async function checkAvailability(date) {
   return authedFetch(`/api/family/availability?date=${encodeURIComponent(date)}`);
 }
 
+export async function getLinkedPatients() {
+  // Backend resolves patient names (Admin SDK) so the dashboard does not depend
+  // on client-side rules access to users/{uid}
+  return authedFetch('/api/family/patients');
+}
+
 export async function redeemInvitation(code, relationship) {
   return authedFetch('/api/family/redeem', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ code, relationship }),
   });
-}
-
-export async function getLinkedPatients() {
-  return authedFetch('/api/family/patients');
 }
 
 export async function getPatientAppointments(patientUid) {

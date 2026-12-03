@@ -93,17 +93,19 @@ export default function FamilyAppointments() {
   const perms = patient?.permissions || {};
   const has = (p) => !!perms[p];
 
-  const checkSlots = async () => {
+  const checkSlotsWith = async (dateStr) => {
     setNotice('');
     setSlots(null);
-    if (!bookDate) { setNotice('Choose a date first.'); return; }
+    if (!dateStr) { setNotice('Choose a date first.'); return; }
     setBusy(true);
     try {
-      const data = await checkAvailability(bookDate);
+      const data = await checkAvailability(dateStr);
       setSlots(data);
     } catch (e) { setNotice(e.message); }
     setBusy(false);
   };
+
+  const checkSlots = async () => checkSlotsWith(bookDate);
 
   const doBook = async () => {
     setBusy(true);
@@ -245,6 +247,26 @@ export default function FamilyAppointments() {
                         ))}
                       </div>
                       {slots.slotTimes.length === 0 && <p style={{ color: 'var(--muted)' }}>No free slots that day. Try another date.</p>}
+                    </div>
+                  )}
+                  {slots?.reason === 'clinic_closed' && (
+                    <div className="notice" style={{ marginTop: 10 }}>
+                      🏥 The clinic is closed on {friendlyDate(slots.date)}.
+                      {slots.alternatives?.length > 0 && (
+                        <>
+                          <p style={{ margin: '0.5rem 0 0.3rem', fontWeight: 600 }}>Next open days:</p>
+                          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                            {slots.alternatives.map((alt) => (
+                              <button
+                                key={alt.date} className="btn btn-secondary" style={{ minHeight: 44 }}
+                                onClick={() => { setBookDate(alt.date); setSlots(null); setTimeout(() => checkSlotsWith(alt.date), 50); }}
+                              >
+                                {friendlyDate(alt.date)}
+                              </button>
+                            ))}
+                          </div>
+                        </>
+                      )}
                     </div>
                   )}
                   {bookTime && (

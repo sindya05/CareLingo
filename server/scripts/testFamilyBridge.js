@@ -118,9 +118,15 @@ async function api(token, method, url, body) {
     const appts = await api(cToken, 'GET', `/patients/${pUser.uid}/appointments`);
     check('caregiver views appointments', appts.ok === true && Array.isArray(appts.upcoming), `${appts.upcoming?.length || 0} upcoming`);
 
-    // 13. Availability + booking
-    const future = new Date(Date.now() + 7 * 864e5);
-    const day = future.toISOString().slice(0, 10);
+    // 13. Availability + booking (skip Sat/Sun — clinic closed)
+    const weekdayFrom = (offsetDays) => {
+      const d = new Date(Date.now() + offsetDays * 864e5);
+      const dow = d.getUTCDay();
+      if (dow === 0) d.setUTCDate(d.getUTCDate() + 1);
+      if (dow === 6) d.setUTCDate(d.getUTCDate() + 2);
+      return d.toISOString().slice(0, 10);
+    };
+    const day = weekdayFrom(7);
     const slot = '10:00';
     const book = await api(cToken, 'POST', `/patients/${pUser.uid}/book`, { date: day, time: slot, patientName: PATIENT.name });
     check('caregiver books for patient', book.ok === true && !!book.appointment?.reference, book.appointment?.reference || JSON.stringify(book.error || ''));
@@ -144,9 +150,9 @@ async function api(token, method, url, body) {
     check('queue endpoint responds', q.ok === true && typeof q.queue === 'object', JSON.stringify(q.queue?.message || '').slice(0, 40));
 
     // 17. Reschedule
-    const day2 = new Date(Date.now() + 9 * 864e5).toISOString().slice(0, 10);
+    const day2 = weekdayFrom(9);
     const resch = await api(cToken, 'PUT', `/patients/${pUser.uid}/appointments/${apptId}/reschedule`, { date: day2, time: '11:00' });
-    check('caregiver reschedules', resch.ok === true && resch.appointment?.date === day2, resch.appointment?.date || '');
+    check('caregiver reschedules', resch.ok === true && resch.appointment?.date === day2, resch.appointment?.date || JSON.stringify(resch.error || resch.code || resch.status || resch));
 
     // 18. Cancel
     const cancel = await api(cToken, 'DELETE', `/patients/${pUser.uid}/appointments/${apptId}`);

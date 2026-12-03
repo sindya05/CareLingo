@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import DemoBanner from '../../components/DemoBanner';
 import { db, firebaseReady } from '../../firebase/config';
-import { collection, query, where, onSnapshot, getDoc, doc } from 'firebase/firestore';
+import { collection, query, where, onSnapshot } from 'firebase/firestore';
 import { useCareLingoTts } from '../../hooks/useCareLingoVoice';
 import { useApp } from '../../context/AppContext';
 import { getLinkedPatients, respondToAssistanceRequest, setAssistanceRequestStatus } from '../../services/familyBridgeClient';
@@ -59,32 +59,33 @@ export default function FamilyDashboard() {
   const [responseText, setResponseText] = useState('');
   const [busy, setBusy] = useState(false);
 
-  // Linked patients — realtime: familyLinks updates (permissions/status) reflect instantly;
-  // patient names are resolved from users/{uid} docs (readable via rules for active caregivers)
+  // Linked patients — realtime. The backend list resolves patient names via the
+  // Admin SDK (rules-independent); the familyLinks onSnapshot then merges the
+  // LIVE permissions/status so grant/revoke changes reflect instantly.
   useEffect(() => {
-    if (!firebaseReady || !user?.uid) {
-      getLinkedPatients().then((d) => { setPatients(d.patients || []); setLoading(false); })
-        .catch((e) => { setError(e.message); setLoading(false); });
-      return;
-    }
+    // One-shot backend load for names + baseline
+    getLinkedPatients().then((d) => setPatients(d.patients || []))
+      .catch((e) => setError(e.message))
+      .finally(() => setLoading(false));
+
+    if (!firebaseReady || !user?.uid) return;
     const q = query(collection(db, 'familyLinks'), where('caregiverUid', '==', user.uid));
-    const unsub = onSnapshot(q, async (snap) => {
-      const links = snap.docs
-        .map((d) => ({ id: d.id, ...d.data() }))
-        .filter((l) => l.status === 'active');
-      const withNames = await Promise.all(links.map(async (l) => {
-        let patientName = null;
-        try {
-          const uSnap = await getDoc(doc(db, 'users', l.patientUid));
-          if (uSnap.exists()) patientName = uSnap.data().name;
-        } catch { /* fall back to null */ }
-        return { linkId: l.id, patientUid: l.patientUid, patientName, relationship: l.relationship, permissions: l.permissions || {} };
-      }));
-      setPatients(withNames);
-      setError('');
-      setLoading(false);
-    }, (e) => { setError(e.message); setLoading(false); });
+    const unsub = onSnapshot(q, (snap) => {
+      const links = snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((l) => l.status === 'active');
+      setPatients((prev) => {
+        const byUid = Object.fromEntries(prev.map((p) => [p.patientUid, p]));
+        return links.map((l) => ({
+          linkId: l.id,
+          patientUid: l.patientUid,
+          patientName: l.patientName || byUid[l.patientUid]?.patientName || null,
+          relationship: l.relationship,
+          permissions: l.permissions || {},
+        }));
+      });
+      if (!loading) setLoading(false);
+    }, (e) => setError(e.message));
     return unsub;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.uid]);
 
   // Realtime: assistance requests addressed to this caregiver
@@ -147,73 +148,78 @@ export default function FamilyDashboard() {
         <div className="notice" style={{ borderColor: '#fecaca', background: '#fef2f2', color: '#b91c1c' }}>⚠️ {error}</div>
       )}
 
-      {/* Incoming assistance requests — live */}
-      {requests.length > 0 && (
-        <>
-          <h2 style={{ fontSize: '1.2rem' }}>🙋 Incoming assistance requests</h2>
-          {openRequests.length === 0 && (
-            <div className="card empty-state" style={{ marginBottom: '1.2rem' }}>All requests handled. 👍</div>
-          )}
-          {openRequests.map((r) => {
-            const patient = patientByUid[r.patientUid];
-            const rel = patient ? RELATIONSHIP_LABELS[patient.relationship] || patient.relationship : null;
-            return (
-              <div className="card" style={{ marginBottom: '0.9rem', borderColor: r.status === 'pending' ? '#60a5fa' : undefined }} key={r.id}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
-                  <div>
-                    <div style={{ fontWeight: 700 }}>
-                      👴 {r.patientName || patient?.patientName || 'Patient'}
-                      {rel && <span style={{ color: 'var(--muted)', fontWeight: 400 }}> · your {rel.toLowerCase()}</span>}
-                    </div>
-                    <div>{ASSISTANCE_TYPE_LABELS[r.type] || r.type}</div>
-                    {r.message && <div style={{ color: 'var(--muted)', fontStyle: 'italic' }}>“{r.message}”</div>}
-                    <div style={{ color: 'var(--muted)', fontSize: '0.85rem', marginTop: 2 }}>
-                      {timeAgo(r.createdAt)} · <span className="badge">{STATUS_LABELS[r.status] || r.status}</span>
-                    </div>
-                    {r.response && (
-                      <div style={{ marginTop: 6, fontSize: '0.92rem', color: 'var(--teal-700)' }}>
-                        💬 You replied: {r.response}
-                      </div>
-                    )}
+      {/* Incoming assistance requests — always visible, live */}
+      <h2 style={{ fontSize: '1.2rem' }}>🙋 Incoming assistance requests</h2>
+      {requests.length === 0 ? (
+        <div className="card empty-state" style={{ marginBottom: '1.2rem' }}>
+          <div className="big">🙋</div>
+          <p>
+            No assistance requests right now.<br />
+            When {patients.length ? 'your linked patient' : 'a linked patient'} asks for help, it appears here instantly.
+          </p>
+        </div>
+      ) : openRequests.length === 0 ? (
+        <div className="card empty-state" style={{ marginBottom: '1.2rem' }}>All requests handled. 👍</div>
+      ) : (
+        openRequests.map((r) => {
+          const patient = patientByUid[r.patientUid];
+          const rel = patient ? RELATIONSHIP_LABELS[patient.relationship] || patient.relationship : null;
+          return (
+            <div className="card" style={{ marginBottom: '0.9rem', borderColor: r.status === 'pending' ? '#60a5fa' : undefined }} key={r.id}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
+                <div>
+                  <div style={{ fontWeight: 700 }}>
+                    👴 {r.patientName || patient?.patientName || 'Patient'}
+                    {rel && <span style={{ color: 'var(--muted)', fontWeight: 400 }}> · your {rel.toLowerCase()}</span>}
                   </div>
-                  <button className="btn btn-ghost" style={{ minHeight: 44 }} onClick={() => speakRequest(r)}>🔊</button>
+                  <div>{ASSISTANCE_TYPE_LABELS[r.type] || r.type}</div>
+                  {r.message && <div style={{ color: 'var(--muted)', fontStyle: 'italic' }}>“{r.message}”</div>}
+                  <div style={{ color: 'var(--muted)', fontSize: '0.85rem', marginTop: 2 }}>
+                    {timeAgo(r.createdAt)} · <span className="badge">{STATUS_LABELS[r.status] || r.status}</span>
+                  </div>
+                  {r.response && (
+                    <div style={{ marginTop: 6, fontSize: '0.92rem', color: 'var(--teal-700)' }}>
+                      💬 You replied: {r.response}
+                    </div>
+                  )}
                 </div>
-
-                {respondTo === r.id ? (
-                  <div style={{ marginTop: 10 }}>
-                    <textarea
-                      className="input" rows={2} autoFocus
-                      placeholder="Write a short reply for the patient…"
-                      value={responseText} onChange={(e) => setResponseText(e.target.value)}
-                      style={{ width: '100%', marginBottom: 8 }}
-                    />
-                    <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-                      <button className="btn btn-primary" disabled={busy || !responseText.trim()} onClick={() => respond(r, 'acknowledged', responseText)}>📤 Send reply</button>
-                      <button className="btn btn-ghost" onClick={() => { setRespondTo(null); setResponseText(''); }}>Cancel</button>
-                    </div>
-                  </div>
-                ) : (
-                  <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: 10 }}>
-                    <button className="btn btn-secondary" style={{ minHeight: 44 }} disabled={busy} onClick={() => { setRespondTo(r.id); setResponseText(''); }}>💬 Respond</button>
-                    {r.status === 'pending' && (
-                      <button className="btn btn-secondary" style={{ minHeight: 44 }} disabled={busy} onClick={() => respond(r, 'acknowledged')}>👁 Acknowledge</button>
-                    )}
-                    {/* Contextual action — only when this caregiver holds the permission */}
-                    {TYPE_ACTIONS.filter((a) => a.type === r.type && (!a.permission || patient?.permissions?.[a.permission])).map((a) => (
-                      <Link className="btn btn-primary" style={{ minHeight: 44 }} key={a.label} to={a.to(r.patientUid)}>{a.label}</Link>
-                    ))}
-                    <button className="btn btn-primary" style={{ minHeight: 44 }} disabled={busy} onClick={() => respond(r, 'completed')}>✅ Mark completed</button>
-                  </div>
-                )}
-                {r.type === 'book_appointment' && patient && !patient.permissions?.book_appointments && (
-                  <div className="notice" style={{ marginTop: 8, fontSize: '0.9rem' }}>
-                    🔒 You cannot book for {patient.patientName} — they have not granted booking permission.
-                  </div>
-                )}
+                <button className="btn btn-ghost" style={{ minHeight: 44 }} onClick={() => speakRequest(r)}>🔊</button>
               </div>
-            );
-          })}
-        </>
+
+              {respondTo === r.id ? (
+                <div style={{ marginTop: 10 }}>
+                  <textarea
+                    className="input" rows={2} autoFocus
+                    placeholder="Write a short reply for the patient…"
+                    value={responseText} onChange={(e) => setResponseText(e.target.value)}
+                    style={{ width: '100%', marginBottom: 8 }}
+                  />
+                  <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    <button className="btn btn-primary" disabled={busy || !responseText.trim()} onClick={() => respond(r, 'acknowledged', responseText)}>📤 Send reply</button>
+                    <button className="btn btn-ghost" onClick={() => { setRespondTo(null); setResponseText(''); }}>Cancel</button>
+                  </div>
+                </div>
+              ) : (
+                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: 10 }}>
+                  <button className="btn btn-secondary" style={{ minHeight: 44 }} disabled={busy} onClick={() => { setRespondTo(r.id); setResponseText(''); }}>💬 Respond</button>
+                  {r.status === 'pending' && (
+                    <button className="btn btn-secondary" style={{ minHeight: 44 }} disabled={busy} onClick={() => respond(r, 'acknowledged')}>👁 Acknowledge</button>
+                  )}
+                  {/* Contextual action — only when this caregiver holds the permission */}
+                  {TYPE_ACTIONS.filter((a) => a.type === r.type && (!a.permission || patient?.permissions?.[a.permission])).map((a) => (
+                    <Link className="btn btn-primary" style={{ minHeight: 44 }} key={a.label} to={a.to(r.patientUid)}>{a.label}</Link>
+                  ))}
+                  <button className="btn btn-primary" style={{ minHeight: 44 }} disabled={busy} onClick={() => respond(r, 'completed')}>✅ Mark completed</button>
+                </div>
+              )}
+              {r.type === 'book_appointment' && patient && !patient.permissions?.book_appointments && (
+                <div className="notice" style={{ marginTop: 8, fontSize: '0.9rem' }}>
+                  🔒 You cannot book for {patient.patientName} — they have not granted booking permission.
+                </div>
+              )}
+            </div>
+          );
+        })
       )}
 
       <h2 style={{ fontSize: '1.2rem' }}>Linked patients</h2>

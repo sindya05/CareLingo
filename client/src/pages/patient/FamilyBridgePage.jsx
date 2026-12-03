@@ -328,35 +328,66 @@ export default function FamilyBridgePage() {
       {requests.length > 0 && (
         <div className="card" style={{ marginTop: '1.2rem' }}>
           <h3>📋 My help requests</h3>
-          {requests.map((r) => (
-            <div key={r.id} style={{ padding: '0.6rem 0', borderBottom: '1px solid var(--line)' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap' }}>
-                <span>
-                  {ASSISTANCE_TYPES.find(([t]) => t === r.type)?.[1] || r.type}
-                  {r.message ? ` — “${r.message}”` : ''}
-                </span>
-                <span className={`badge ${r.status === 'completed' ? 'badge-ok' : ''}`}>{STATUS_LABELS[r.status] || r.status}</span>
-              </div>
-              {r.response && (
-                <div style={{ marginTop: 6, padding: '0.5rem 0.7rem', background: 'var(--bg, #f0f9ff)', borderRadius: 8, fontSize: '0.95rem' }}>
-                  💬 <strong>Family reply:</strong> {r.response} <span style={{ color: 'var(--muted)', fontSize: '0.85rem' }}>· {timeAgo(r.updatedAt)}</span>
+          {requests.map((r) => {
+            const undeliverable = Array.isArray(r.recipients) && r.recipients.length === 0
+              && ['pending', 'acknowledged', 'in_progress'].includes(r.status);
+            return (
+              <div key={r.id} style={{ padding: '0.6rem 0', borderBottom: '1px solid var(--line)' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  <span>
+                    {ASSISTANCE_TYPES.find(([t]) => t === r.type)?.[1] || r.type}
+                    {r.message ? ` — “${r.message}”` : ''}
+                  </span>
+                  <span className={`badge ${r.status === 'completed' ? 'badge-ok' : ''}`}>{STATUS_LABELS[r.status] || r.status}</span>
                 </div>
-              )}
-              <div style={{ display: 'flex', gap: '0.5rem', marginTop: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                {undeliverable && (
+                  <div className="notice" style={{ marginTop: 6, borderColor: '#fde68a', background: '#fffbeb', color: '#92400e', fontSize: '0.9rem' }}>
+                    ⚠️ This older request could not be delivered — no family member had “Receive my requests for help” at the time.
+                  </div>
+                )}
                 {r.response && (
-                  <button className="btn btn-ghost" style={{ padding: '0.3rem 0.8rem', minHeight: 40 }} onClick={() => speakReply(r)}>
-                    🔊 Listen to reply
-                  </button>
+                  <div style={{ marginTop: 6, padding: '0.5rem 0.7rem', background: 'var(--bg, #f0f9ff)', borderRadius: 8, fontSize: '0.95rem' }}>
+                    💬 <strong>Family reply:</strong> {r.response} <span style={{ color: 'var(--muted)', fontSize: '0.85rem' }}>· {timeAgo(r.updatedAt)}</span>
+                  </div>
                 )}
-                {(r.status === 'pending' || r.status === 'acknowledged' || r.status === 'in_progress') && (
-                  <button className="btn btn-ghost" style={{ padding: '0.3rem 0.8rem', minHeight: 40 }} onClick={async () => { await setAssistanceRequestStatus(r.id, 'cancelled', 'patient'); }}>
-                    Cancel request
-                  </button>
-                )}
-                <span style={{ color: 'var(--muted)', fontSize: '0.85rem' }}>{timeAgo(r.createdAt)}</span>
+                <div style={{ display: 'flex', gap: '0.5rem', marginTop: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                  {r.response && (
+                    <button className="btn btn-ghost" style={{ padding: '0.3rem 0.8rem', minHeight: 40 }} onClick={() => speakReply(r)}>
+                      🔊 Listen to reply
+                    </button>
+                  )}
+                  {undeliverable && (
+                    <button
+                      className="btn btn-secondary" style={{ minHeight: 40 }}
+                      disabled={busy}
+                      onClick={async () => {
+                        setBusy(true);
+                        try {
+                          await createAssistanceRequest({ type: r.type, message: r.message || '' });
+                          await setAssistanceRequestStatus(r.id, 'cancelled', 'patient');
+                          setSentNote({ ok: true, text: 'Request re-sent to your authorised family members.' });
+                        } catch (e) {
+                          setSentNote({ ok: false, text: e.code === 'no_eligible_recipient'
+                            ? 'Still nobody can receive it — grant “Receive my requests for help” to a family member first.'
+                            : e.message });
+                        }
+                        setBusy(false);
+                        setTimeout(() => setSentNote(null), 8000);
+                      }}
+                    >
+                      📤 Resend
+                    </button>
+                  )}
+                  {(r.status === 'pending' || r.status === 'acknowledged' || r.status === 'in_progress') && (
+                    <button className="btn btn-ghost" style={{ padding: '0.3rem 0.8rem', minHeight: 40 }} onClick={async () => { await setAssistanceRequestStatus(r.id, 'cancelled', 'patient'); }}>
+                      Cancel request
+                    </button>
+                  )}
+                  <span style={{ color: 'var(--muted)', fontSize: '0.85rem' }}>{timeAgo(r.createdAt)}</span>
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
