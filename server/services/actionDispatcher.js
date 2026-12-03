@@ -35,6 +35,34 @@ async function dispatch({ uid, patientName, intent, entities, confirm }) {
 
     case 'check_availability':
     case 'book_appointment': {
+      // A time PREFERENCE without an exact time ("Friday morning") must not silently
+      // pick a slot — present the real available options in that period instead.
+      const exactTime = tools.parseTimeToHHmm(time || '');
+      if (!exactTime && entities?.timePreference && entities?.date) {
+        const av = await tools.checkAppointmentAvailability({ date: entities.date, doctorId: null });
+        const inPeriod = (t) => entities.timePreference === 'morning' ? t < '12:00' : t >= '12:00';
+        const periodSlots = (av.slotTimes || []).filter(inPeriod);
+        if (av.reason !== 'clinic_closed' && periodSlots.length > 0) {
+          return {
+            action: 'confirm_booking',
+            booking: {
+              clinic: DEMO_CLINIC_NAME,
+              date: av.date,
+              time: null, // no exact time yet
+              available: null, // null = awaiting the patient's slot choice
+              periodOptions: periodSlots,
+              period: entities.timePreference,
+              alternatives: [],
+              doctors: av.doctors || [],
+              timeNotOffered: false,
+            },
+          };
+        }
+        // Clinic closed or no slots in that period → fall through with the closed info
+        if (av.reason === 'clinic_closed') {
+          return { action: 'error', code: 'clinic_closed', alternatives: av.alternatives || [] };
+        }
+      }
       const availability = await tools.checkAppointmentAvailability({ date, time });
       if (availability.error === 'invalid_date') {
         return { action: 'error', code: 'invalid_date' };

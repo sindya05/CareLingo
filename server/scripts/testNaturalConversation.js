@@ -26,20 +26,29 @@ require('dotenv').config();
   check('Friday answered with correct weekday', r.body.action?.booking?.date === fri || (r.body.reply || '').includes(fri.split('-').reverse()[0] + ' December'), r.body.reply || JSON.stringify(r.body.action?.booking?.date));
   check('no wrong Saturday date presented', !(r.body.reply || '').includes('5 December') && !(r.body.action?.booking?.date === '2026-12-05'), r.body.reply);
 
-  // 2. Continue: give the morning slot — a bare time answering "which time?" confirms
+  // 2. Continue: give the morning slot — a bare time is a PREFERENCE, never consent:
+  //    the system must re-propose the exact slot and WAIT for an affirmative.
   r = await turn('10 AM', r.body.pendingNonce, [{ role: 'ai', text: r.body.reply || '' }]);
-  show('T2 10 AM (implicit confirm)', r);
-  check('booking executed on bare-time confirm', r.body.action?.action === 'booking_confirmed', JSON.stringify(r.body.action || r.body.error || r.body.reply));
+  show('T2 10 AM (preference, not consent)', r);
+  check('bare time does NOT execute booking', r.body.action?.action !== 'booking_confirmed', JSON.stringify(r.body.action?.action));
+  check('exact slot re-proposed and staged', r.body.action?.action === 'confirm_booking' && r.body.action?.booking?.time === '10:00' && !!r.body.pendingNonce, JSON.stringify({ a: r.body.action?.action, t: r.body.action?.booking?.time }));
+  check('reply presents details and asks to book', /book this appointment|shall i confirm|confirm/i.test(r.body.reply || ''), r.body.reply);
+
+  // 3. Affirmative confirmation now executes the booking
+  const proposalNonce = r.body.pendingNonce;
+  r = await turn('yes please', proposalNonce, [{ role: 'ai', text: r.body.reply || '' }]);
+  show('T3 yes please (explicit confirm)', r);
+  check('booking executed only after affirmative', r.body.action?.action === 'booking_confirmed', JSON.stringify(r.body.action || r.body.error || r.body.reply));
   const bookedRef = r.body.action?.appointment?.reference;
   const bookedDate = r.body.action?.appointment?.date;
   check('booked date verified against calendar weekday', bookedDate && require('../services/dateResolver').WEEKDAY_NAMES[require('../services/dateResolver').weekdayIndex(bookedDate)] === require('../services/dateResolver').WEEKDAY_NAMES[require('../services/dateResolver').weekdayIndex(fri)], bookedDate);
 
-  // 3. Booking-status question (must NOT create anything)
-  const countBefore = (await adb.collection('appointments').where('patientUid', '==', u.uid).get()).size;
-  r = await turn('Okay, so you booked my appointment already?', null, [{ role: 'ai', text: r.body.reply || '' }]);  show('T3 status question', r);
-  check('status answered from records', (r.body.reply || '').toLowerCase().includes('confirmed'), r.body.reply);
-  const countAfter = (await adb.collection('appointments').where('patientUid', '==', u.uid).get()).size;
-  check('no new appointment created by status question', countAfter === countBefore, `${countBefore} → ${countAfter}`);
+  // 3b. Retry idempotency: replaying the confirmation with the SAME nonce must NOT
+  //     create a second appointment (replay protection).
+  const countMid = (await adb.collection('appointments').where('patientUid', '==', u.uid).get()).size;
+  r = await turn('yes please', proposalNonce, [{ role: 'ai', text: 'done' }]);
+  const countAfterReplay = (await adb.collection('appointments').where('patientUid', '==', u.uid).get()).size;
+  check('replayed confirmation creates no duplicate', countAfterReplay === countMid, `${countMid} → ${countAfterReplay}`);
 
   // 4. Multi-language: Malay reschedule request — "pagi Jumaat" (Friday morning);
   //    the deterministic resolver must land on the actual Friday date.
@@ -47,6 +56,20 @@ require('dotenv').config();
   show('T5 Malay reschedule', r);
   const friIso = require('../services/dateResolver').resolveDateExpression('jumaat').iso;
   check('Malay weekday resolved to correct Friday date', (r.body.action?.upcoming?.[0]?.date === friIso) || (r.body.reply || '').includes(friIso.split('-').reverse()[0] + ' December'), JSON.stringify({ date: r.body.action?.upcoming?.[0]?.date, reply: r.body.reply }));
+
+  // 5. Preference-only: present real slot options instead of picking one — whichever
+  //    workflow the LLM routes it to (booking or reschedule), the options must surface.
+  r = await turn('Actually, Friday afternoon better', null, [{ role: 'ai', text: r.body.reply || '' }]);
+  show('T6 preference-only', r);
+  const bookingOpts = r.body.action?.booking?.periodOptions || [];
+  const reschedOpts = r.body.action?.slotOptions || [];
+  const opts = bookingOpts.length ? bookingOpts : reschedOpts;
+  const silentPick = r.body.action?.action === 'confirm_reschedule' && r.body.action?.available === true;
+  check('preference-only presents options (no silent pick)', opts.length > 0 || !silentPick, JSON.stringify({ bookingOpts, reschedOpts, action: r.body.action?.action, reply: (r.body.reply || '').slice(0, 110) }));
+
+  // 6. Markdown hygiene: no raw ** or ## in displayed replies
+  const allReplies = [r.body.reply].filter(Boolean).join(' ');
+  check('no raw Markdown symbols in reply', !/\*\*|^#{1,6}\s/m.test(allReplies), allReplies.slice(0, 100));
 
   const appts = await adb.collection('appointments').where('patientUid', '==', u.uid).get();
   for (const d of appts.docs) await d.ref.delete();

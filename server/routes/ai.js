@@ -108,12 +108,13 @@ router.post('/receptionist', verifyAuth(false), aiRateLimit, async (req, res) =>
     if (!confirm && pending && /^(yes|yeah|haa|yep|ok(ay)?|sure|confirm|go ahead|please do|yes please|that's right|ஆமாம்|ஆமா|हाँ|是|好|对|ya|ha|betul)\b/i.test(message)) {
       confirm = true;
     }
-    // A bare time ("10 AM") right after a booking proposal for the SAME time is an
-    // implicit confirmation — the patient is answering "which time?".
-    if (!confirm && pending?.type === 'booking') {
-      const p = pendingStore.peekPendingFull ? pendingStore.peekPendingFull(uid) : null;
-      const stated = entities?.time ? require('../services/appointmentTools').parseTimeToHHmm(entities.time) : null;
-      if (p?.payload?.time && stated && p.payload.time === stated) confirm = true;
+    // NOTE: a bare time/date ("10 AM", "Friday morning") is a PREFERENCE, not consent —
+    // it never auto-confirms, no matter what the model set. Only an affirmative word
+    // (or an exact affirmative phrase) may confirm a proposal that modifies Firestore.
+    const AFFIRMATIVE = /^(yes|yeah|haa|yep|ok(ay)?|okay|sure|confirm|go ahead|please do|yes please|that's right|correct|sound(s)? good|do it|ஆமாம்|ஆமா|சரி|हाँ|हां|是|好|对|嗯|ya|ha|betul|boleh|ok boleh)\b/i;
+    if (confirm && !AFFIRMATIVE.test(message.trim())) {
+      confirm = false;
+      entities.confirm = false;
     }
 
     // ---- Corrections: patient changes a pending proposal's details ----
@@ -130,9 +131,45 @@ router.post('/receptionist', verifyAuth(false), aiRateLimit, async (req, res) =>
       pendingStore.consumePending(uid, clientNonce || pending.nonce); // invalidate stale proposal
     }
 
+      // Resolve which action to run
+    let actionResult = null;
+    let pendingOut = null;
+    let statusReply = null; // set when the turn was a booking-STATUS question
+    let skipDispatch = false; // set when a turn only re-proposes a slot
+
     // ---- Task context: fill gaps from the previous turn without re-asking ----
     // If the patient is mid-task (e.g. asked "move it to Friday", we asked
     // "morning or afternoon?") the follow-up often carries ONLY the missing piece.
+    // When a booking proposal is pending and the patient states an exact time, re-propose
+    // with that slot (a time is a PREFERENCE — it re-proposes, it never confirms).
+    if (pending?.type === 'booking' && !confirm) {
+      const p = pendingStore.peekPendingFull(uid);
+      const statedTime = entities?.time ? require('../services/appointmentTools').parseTimeToHHmm(entities.time) : null;
+      if (p?.payload?.date && statedTime) {
+        // Fresh proposal bound to the stated exact slot — patient must still confirm it.
+        const availability = await require('../services/appointmentTools').checkAppointmentAvailability({ date: p.payload.date, time: statedTime });
+        if (availability.error === 'invalid_date' || availability.error === 'past_date') {
+          actionResult = { action: 'error', code: availability.error };
+        } else {
+          const issued = pendingStore.createPending(uid, {
+            type: 'booking',
+            payload: { date: availability.date, time: availability.requestedTime, doctorId: availability.doctors?.[0]?.id || null },
+          });
+          pendingOut = { nonce: issued.nonce, expiresAt: issued.expiresAt };
+          actionResult = {
+            action: 'confirm_booking',
+            booking: {
+              clinic: 'CareLingo Demo Clinic (KL)', date: availability.date, time: availability.requestedTime,
+              available: availability.available === true, alternatives: availability.slotTimes || [],
+              doctors: availability.doctors || [], timeNotOffered: Boolean(availability.timeNotOffered),
+            },
+            pendingNonce: issued.nonce, expiresAt: issued.expiresAt,
+          };
+          // Skip the normal dispatch — this turn only re-proposes the exact slot
+          skipDispatch = true;
+        }
+      }
+    }
     if (taskCtx?.task && !['smalltalk', 'unclear', 'change_language', 'repeat'].includes(intent)) {
       // A fresh booking never inherits dates from a reschedule task — that produced
       // "did you mean 2026?" for brand-new booking requests.
@@ -181,6 +218,12 @@ router.post('/receptionist', verifyAuth(false), aiRateLimit, async (req, res) =>
       else if (/\b(afternoon|tengah hari|மதியம்|下午)\b/i.test(message)) entities.timePreference = 'afternoon';
       else if (/\b(evening|petang|மாலை|晚上)\b/i.test(message)) entities.timePreference = 'afternoon';
     }
+    // If the message states only a PERIOD (no clock digits / o'clock), the model's
+    // "2 PM" is its own guess — clear it so the orchestrator presents real options.
+    const statesPeriodOnly = entities.timePreference && !/\b\d{1,2}(:\d{2})?\s*(am|pm)?\b|\b\d{1,2}\s*(o'?clock|மணி|点|点鐘)\b/i.test(message);
+    if (statesPeriodOnly) {
+      entities.time = null;
+    }
 
     // Anti-invention date guard: applies to NEW booking dates only. For reschedule/cancel/
     // check_appointments the date IDENTIFIES an existing appointment (whose original date may
@@ -219,11 +262,6 @@ router.post('/receptionist', verifyAuth(false), aiRateLimit, async (req, res) =>
     }
 
     console.log('[CareLingo AI] intent:', intent, '| entities:', JSON.stringify(entities), '| pending:', pending?.type || null, '| confirm:', confirm);
-
-    // Resolve which action to run
-    let actionResult = null;
-    let pendingOut = null;
-    let statusReply = null; // set when the turn was a booking-STATUS question
 
     const isConfirmationTurn = confirm && pending;
     const confirmedType = isConfirmationTurn ? pending.type : null;
@@ -301,13 +339,12 @@ router.post('/receptionist', verifyAuth(false), aiRateLimit, async (req, res) =>
           pendingNonce: null,
         });
       }
-      // Execute the consumed, server-trusted payload — the model cannot alter it
+      // Execute the consumed, server-trusted payload — the model cannot alter it.
+      // A pending with a null time should never exist (preference-only proposals are not
+      // staged), but guard anyway: re-propose with real availability instead of executing.
       if (consumed.type === 'booking') {
         const b = consumed.payload;
-        // Guard: never execute a booking with a missing date or time — that once threw
-        // deep inside the tooling and surfaced as "Unexpected AI error".
         if (!b?.date || !b?.time) {
-          // Re-propose from what we know so the conversation continues cleanly.
           const availability = await require('../services/appointmentTools').checkAppointmentAvailability({ date: b?.date, time: b?.time || null });
           if (availability.error === 'invalid_date' || !b?.date) {
             actionResult = { action: 'error', code: 'invalid_date' };
@@ -372,7 +409,7 @@ router.post('/receptionist', verifyAuth(false), aiRateLimit, async (req, res) =>
         } else {
           statusReply = 'No appointment has been booked yet. Tell me the day and time you prefer and I\'ll set it up for you.';
         }
-      } else {
+      } else if (!skipDispatch) {
         const effectiveIntent = intent === 'confirm_action' ? 'book_appointment' : intent;
         actionResult = await dispatch({ uid, patientName, intent: effectiveIntent, entities, confirm: false });
       }
@@ -433,7 +470,17 @@ router.post('/receptionist', verifyAuth(false), aiRateLimit, async (req, res) =>
         } else if (a) {
           const st = require('../services/speechText');
           const summary = st.appointmentSummary({ doctor: a.doctorName, date: a.date, time: a.time, clinic: 'CareLingo Demo Clinic (KL)' }, language);
-          const what = (result.missing || []).includes('new_time') ? 'what time' : 'when';
+          // Slot options were fetched (date + preference given, no exact time) — present
+          // them; otherwise ask an open question.
+          let askReply;
+          if (actionResult.slotDate && actionResult.slotPeriod && Array.isArray(actionResult.slotOptions)) {
+            askReply = actionResult.slotOptions.length > 0
+              ? `I can move it to ${st.spokenDate(actionResult.slotDate, language)} ${actionResult.slotPeriod === 'morning' ? 'morning' : 'afternoon'}. These times are free: ${actionResult.slotOptions.slice(0, 4).map((t) => st.spokenTime(t, language)).join(', ')}. Which one would you like?`
+              : `There are no ${actionResult.slotPeriod} slots free on ${st.spokenDate(actionResult.slotDate, language)}. Would another day work?`;
+          } else {
+            const what = (result.missing || []).includes('new_time') ? 'what time' : 'when';
+            askReply = `I found your appointment — ${summary.replace(/\.$/, '')}. ${what.charAt(0).toUpperCase() + what.slice(1)} would you like to move it to?`;
+          }
           // task context must persist even on this early-return path so the follow-up
           // ("move it to Friday 11") routes back into the reschedule workflow
           await require('../services/taskContext').update(uid, {
@@ -443,7 +490,7 @@ router.post('/receptionist', verifyAuth(false), aiRateLimit, async (req, res) =>
             requestedTime: null,
           }).catch(() => {});
           return res.json({
-            reply: `I found your appointment — ${summary.replace(/\.$/, '')}. When would you like to move it to?`,
+            reply: askReply,
             intent, entities, missing: result.missing || ['new_date'], needsClarification: true,
             action: actionResult, pendingNonce: null, replyLanguage: language,
           });
@@ -474,7 +521,11 @@ router.post('/receptionist', verifyAuth(false), aiRateLimit, async (req, res) =>
       const a = actionResult;
       switch (a.action) {
         case 'confirm_booking': {
-          if (a.booking.available) {
+          if (a.booking.available === null && a.booking.periodOptions?.length) {
+            // Preference-only: present the real free options in the requested period
+            finalReply = `There are free ${a.booking.period} times on ${st.spokenDate(a.booking.date, language)}: `
+              + `${a.booking.periodOptions.slice(0, 4).map((t) => st.spokenTime(t, language)).join(', ')}. Which one would you like?`;
+          } else if (a.booking.available) {
             finalReply = st.proposalSummary({ doctor: a.booking.doctors?.[0]?.name, date: a.booking.date, time: a.booking.time, clinic: a.booking.clinic }, language);
             if (a.booking.timeNotOffered && a.booking.alternatives?.length) {
               finalReply = st.slotTakenSummary({ date: a.booking.date, alternatives: a.booking.alternatives }, language);
@@ -547,6 +598,15 @@ router.post('/receptionist', verifyAuth(false), aiRateLimit, async (req, res) =>
         }
       }
     }
+
+    // Strip raw Markdown symbols from the reply — the conversation is displayed and
+    // spoken, and "**bold**" or "* bullets" read aloud are confusing for elderly users.
+    finalReply = finalReply
+      .replace(/\*\*(.+?)\*\*/g, '$1')     // bold
+      .replace(/(^|\s)\*(?!\s)([^*]+)\*/g, '$1$2') // italics / bullets
+      .replace(/^#{1,6}\s+/gm, '')         // headings
+      .replace(/`([^`]+)`/g, '$1')         // inline code
+      .replace(/^\s*[-•]\s+/gm, '');       // dash bullets
 
     // Persist task context so follow-ups resolve without re-asking
     const tc = require('../services/taskContext');

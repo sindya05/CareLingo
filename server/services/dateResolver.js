@@ -39,11 +39,11 @@ function weekdayIndex(isoDate) { return fromIso(isoDate).getDay(); }
 const WEEKDAY_NAMES = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
 
 /**
- * Resolve a weekday word to the next occurrence, with this/next/coming/lain disambiguation.
- * - "this/coming/on Friday" → the nearest future occurrence within 7 days (never today,
- *   unless today IS Friday and "this" was said on the same day — then still today).
+ * Resolve a weekday word to the next occurrence, with this/next/coming disambiguation.
+ * - "this/coming/on Friday" → the nearest occurrence; if TODAY is that weekday, "this
+ *   Friday" means TODAY (clinic hours permitting) — the caller decides from context.
  * - "next Friday" → the occurrence in the following week (7–13 days ahead).
- * Returns { iso, resolved, ambiguous? } — callers ask when ambiguous.
+ * Returns { iso, next, isToday? }.
  */
 function resolveWeekdayWord(word, { next = false } = {}) {
   const key = String(word || '').toLowerCase().replace(/[^a-z]/g, '');
@@ -51,10 +51,22 @@ function resolveWeekdayWord(word, { next = false } = {}) {
   if (target < 0) return null;
   const today = klToday();
   const todayIdx = weekdayIndex(today);
-  let delta = (target - todayIdx + 7) % 7;
-  if (delta === 0) delta = 7; // "on Friday" said on Friday → next week's, not today
-  if (next) delta += 7;
-  return { iso: addDays(today, delta), next };
+  const deltaRaw = (target - todayIdx + 7) % 7;
+  if (next) {
+    // "next Friday": the occurrence in the FOLLOWING week — 7-13 days ahead
+    const delta = deltaRaw === 0 ? 7 : deltaRaw;
+    return { iso: addDays(today, delta + 7 > 13 ? delta : delta + 7), next: true };
+  }
+  // "this/coming <weekday>": today if today matches, else the next occurrence
+  const iso = deltaRaw === 0 ? today : addDays(today, deltaRaw);
+  return { iso, next: false, isToday: deltaRaw === 0 };
+}
+
+/** "next <weekday>" always lands in the following week (7-13 days ahead). */
+function resolveNextWeekday(word) {
+  const r = resolveWeekdayWord(word, { next: false });
+  if (!r) return null;
+  return { iso: addDays(r.iso, 7), next: true };
 }
 
 /**
@@ -128,4 +140,4 @@ function verifyWeekday(isoDate, weekdayName) {
   return { ok: WEEKDAY_NAMES[idx] === String(weekdayName || '').toLowerCase(), actualWeekday: WEEKDAY_NAMES[idx] };
 }
 
-module.exports = { klToday, klNow, resolveDateExpression, resolveWeekdayWord, verifyWeekday, addDays, weekdayIndex, WEEKDAY_NAMES, KL_TZ };
+module.exports = { klToday, klNow, resolveDateExpression, resolveWeekdayWord, resolveNextWeekday, verifyWeekday, addDays, weekdayIndex, WEEKDAY_NAMES, KL_TZ };

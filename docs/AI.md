@@ -250,6 +250,22 @@ E2E: `server/scripts/testAgenticReschedule.js` (21 checks) — the reported utte
 identify-then-replace, corrections, confirmation, taken-slot alternatives, Firestore
 verification. Browser-verified live (booking + reschedule in the real UI).
 
+## Consent-first proposals and period options (reliability round 2)
+
+- **A stated time is a preference, never consent.** Saying "10 AM" after a proposal
+  re-proposes that exact slot and waits for an affirmative ("yes", "ya", "好", "சரி").
+  The model cannot confirm on the patient's behalf: confirmations are validated against a
+  strict affirmative-phrase list regardless of what the model outputs.
+- **Preference-only requests present real options:** "Friday morning" (booking or
+  reschedule) returns the actual free slots in that period — never a silent 10:00/14:00.
+- **Deterministic weekday resolution:** "this Friday" on a Friday means today;
+  "next Friday" is the following week. The KL calendar is authoritative and every date is
+  weekday-verified before being presented.
+- **Replay protection:** re-sending a consumed nonce cannot create a duplicate appointment
+  (covered by E2E).
+- **Markdown-free conversation:** replies are stripped of bold markers, headings, backticks
+  and dash bullets before display and speech.
+
 ## Limitations
 
 - Tamil speech *input* is unreliable on all available services (see Tamil strategy above).

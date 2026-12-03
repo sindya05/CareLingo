@@ -121,18 +121,37 @@ async function runReschedule({ uid, entities, confirm, trace }) {
   // appointment, never silently becomes the replacement.
   const replacementStated = weekdayIso || (statedFixed && statedFixed !== target.date && statedFixed >= todayIso());
   const newDate = weekdayIso || (replacementStated ? statedFixed : null);
+  // Explicit stated time wins. A time PREFERENCE (morning/afternoon) never silently picks
+  // a slot — the caller presents the real available options instead.
   const newTime = replacementStated
-    ? (statedTime || (entities?.timePreference === 'morning' ? '10:00' : entities?.timePreference === 'afternoon' ? '14:00' : null) || '10:00')
+    ? (statedTime || null)
     : (statedTime && statedTime !== target.time ? statedTime : null);
+  const timePreference = entities?.timePreference || null;
 
   if (!newDate || !newTime) {
-    // The stated date matched the existing appointment → it identified it, not replaced it
+    // The stated date matched the existing appointment → it identified it, not replaced it.
+    // OR: a date+preference was given but no exact time — check what's actually free in
+    // that period and PRESENT the options instead of choosing one silently.
     trace.add('evaluate', { askedFor: 'replacement_slot' });
+    let periodOptions = null;
+    if (newDate && timePreference) {
+      // Query with a representative time inside the period so the availability tool
+      // returns alternatives FROM that period onwards, then keep only the period's slots.
+      const probe = timePreference === 'morning' ? '09:00' : '12:00';
+      const av = await tools.checkAppointmentAvailability({ date: newDate, time: probe, doctorId: target.doctorId });
+      trace.add('check_availability', { date: av.date, requestedTime: av.requestedTime, reason: av.reason });
+      const inPeriod = (t) => timePreference === 'morning' ? t < '12:00' : t >= '12:00';
+      periodOptions = (av.slotTimes || []).filter(inPeriod);
+      if (av.reason === 'clinic_closed') periodOptions = [];
+    }
     return {
       action: 'my_appointments',
       upcoming: [target],
       rescheduleAsk: true,
       foundAppointment: target,
+      slotOptions: periodOptions, // real available times in the requested period
+      slotDate: newDate,
+      slotPeriod: timePreference,
       needsClarification: true,
       missing: [!newDate ? 'new_date' : 'new_time'],
     };
@@ -219,11 +238,31 @@ async function runRescheduleById({ uid, target, entities, confirm, tools, time }
     if (candidate < todayStr) candidate = `${year + 1}-${md}`;
     isoDate = candidate;
   }
-  const newTime = tools.parseTimeToHHmm(entities?.time || '')
-    || (entities?.timePreference === 'morning' ? '10:00'
-      : entities?.timePreference === 'afternoon' ? '14:00' : null);
-  if (!isoDate || !newTime) {
-    return { action: 'confirm_reschedule_pending', appointment: { reference: target.reference, date: target.date, time: target.time }, missing: ['date', 'time'] };
+  const newTime = tools.parseTimeToHHmm(entities?.time || '') || null;
+  if (!isoDate) {
+    return { action: 'confirm_reschedule_pending', appointment: { reference: target.reference, date: target.date, time: target.time }, missing: ['date'] };
+  }
+  if (!newTime) {
+    // Preference-only (morning/afternoon) with no exact time: present the real free
+    // options in that period instead of silently picking 10:00/14:00.
+    if (entities?.timePreference) {
+      const probe = entities.timePreference === 'morning' ? '09:00' : '12:00';
+      const av = await tools.checkAppointmentAvailability({ date: isoDate, time: probe, doctorId: target.doctorId });
+      const inPeriod = (t) => entities.timePreference === 'morning' ? t < '12:00' : t >= '12:00';
+      const options = (av.slotTimes || []).filter(inPeriod);
+      return {
+        action: 'my_appointments',
+        upcoming: [target],
+        rescheduleAsk: true,
+        foundAppointment: target,
+        slotOptions: av.reason === 'clinic_closed' ? [] : options,
+        slotDate: isoDate,
+        slotPeriod: entities.timePreference,
+        needsClarification: true,
+        missing: ['new_time'],
+      };
+    }
+    return { action: 'confirm_reschedule_pending', appointment: { reference: target.reference, date: target.date, time: target.time }, missing: ['time'] };
   }
   if (!confirm) {
     const availability = await tools.checkAppointmentAvailability({ date: isoDate, time: newTime, doctorId: target.doctorId });
