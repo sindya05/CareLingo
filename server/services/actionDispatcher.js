@@ -126,47 +126,20 @@ async function dispatch({ uid, patientName, intent, entities, confirm }) {
 
     case 'reschedule_appointment':
     case 'reschedule_appointment_confirmed': {
-      // Confirmed variant: entities.appointmentId binds the exact doc (set at proposal time).
-      // Otherwise: the patient's stated date identifies WHICH appointment to change — try
-      // current/original/history dates, then fall back to the single upcoming appointment.
-      const t = entities?.appointmentId
-        ? { found: true, appointment: { ...(await tools.getAppointmentById(uid, entities.appointmentId) || {}), id: entities.appointmentId } }
-        : await tools.findMyAppointment({ uid, date: entities?.date || null });
-      if (!t.found || !t.appointment || !t.appointment.id) {
-        // Ambiguity fallback: exactly one upcoming appointment → use it
-        const mine = await tools.getMyAppointments({ uid });
-        if (mine.upcoming.length === 1) {
-          t.found = true;
-          t.appointment = mine.upcoming[0];
-          t.matchedBy = 'only_appointment';
-        } else {
-          return { action: 'error', code: t.reason === 'ambiguous' ? 'ambiguous_appointment' : 'no_appointment', candidates: t.candidates || [] };
+      // Multi-step path: find appointment → resolve replacement slot → check availability.
+      // All read steps run automatically in this turn; only the actual write waits for
+      // confirmation (nonce-protected).
+      const orch = require('./agenticOrchestrator');
+      if (entities?.appointmentId) {
+        const target = await tools.getAppointmentById(uid, entities.appointmentId);
+        // Stale id (appointment deleted/moved on) → fall back to date matching instead
+        // of erroring, so a mid-task context change doesn't dead-end the conversation.
+        if (target && target.status === 'confirmed') {
+          return await orch.runRescheduleById({ uid, target, entities, confirm, tools, time });
         }
       }
-      const target = t.appointment;
-      const isoDate = tools.parseDateToISO(date)?.iso || null;
-      if (!isoDate || !tools.parseTimeToHHmm(time || '')) {
-        return { action: 'confirm_reschedule_pending', appointment: { reference: target.reference, date: target.date, time: target.time }, missing: ['date', 'time'] };
-      }
-      if (!confirm) {
-        return { action: 'confirm_reschedule', appointment: { id: target.id, reference: target.reference, date: target.date, time: target.time }, newDate: isoDate, newTime: tools.parseTimeToHHmm(time) };
-      }
-      const result = await tools.rescheduleAppointment({ uid, appointmentId: target.id, date: isoDate, time });
-      if (!result.ok) {
-        if (result.error === 'slot_taken') return { action: 'error', code: 'slot_taken', alternatives: result.alternatives || [] };
-        return { action: 'error', code: result.error };
-      }
-      return {
-        action: 'reschedule_done',
-        appointment: {
-          reference: result.appointment.reference,
-          date: result.appointment.date,
-          time: result.appointment.time,
-          doctor: result.appointment.doctorName,
-          previousDate: result.appointment.previousDate,
-          originalDate: result.appointment.originalDate,
-        },
-      };
+      const trace = new orch.StepTrace();
+      return await orch.runReschedule({ uid, entities: { ...entities, appointmentId: null }, confirm, trace });
     }
 
     case 'check_appointments': {

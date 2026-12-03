@@ -81,6 +81,7 @@ router.post('/receptionist', verifyAuth(false), aiRateLimit, async (req, res) =>
     // Nonce echoed by the client for the confirmation turn; payload stays server-side
     const clientNonce = typeof req.body.pendingNonce === 'string' ? req.body.pendingNonce.slice(0, 64) : null;
     const pending = pendingStore.peekPending(uid);
+    const taskCtx = await require('../services/taskContext').get(uid);
 
     // First model turn: understand intent + entities
     const result = await chat({
@@ -90,6 +91,69 @@ router.post('/receptionist', verifyAuth(false), aiRateLimit, async (req, res) =>
 
     let entities = result.entities;
     let reply = result.reply;
+    let intent = result.intent;
+
+    // Explicit booking verbs override a stale reschedule task — "book a new appointment"
+    // after a reschedule conversation means a NEW booking, never a modification. But
+    // "move/change" verbs keep the reschedule workflow even if the LLM says book.
+    const booksFresh = /\bbook\b/i.test(message) && !/\b(move|change|reschedul|swap|transfer|மாத்த)\b/i.test(message);
+    if (intent !== 'cancel_appointment' && intent !== 'confirm_action' && booksFresh
+        && /\bbook\b.*appointment|\bnew appointment\b/i.test(message)) {
+      intent = 'book_appointment';
+      result.intent = 'book_appointment';
+    }
+
+    // ---- Confirmation detection (before context/correction handling) ----
+    let confirm = entities.confirm === true;
+    if (!confirm && pending && /^(yes|yeah|haa|yep|ok(ay)?|sure|confirm|go ahead|please do|yes please|that's right|ஆமாம்|ஆமா|हाँ|是|好|对|ya|ha|betul)\b/i.test(message)) {
+      confirm = true;
+    }
+
+    // ---- Corrections: patient changes a pending proposal's details ----
+    // "actually make it Friday afternoon" / "wait, not Friday" invalidates the pending
+    // nonce — a fresh proposal is verified and staged instead. Runs BEFORE task-context
+    // so the corrected details route into the right workflow with the new slot.
+    const correctionWords = /(actually|wait|instead|not that|change it|make it|no,? (not|make))/i;
+    const isCorrection = pending && correctionWords.test(message) && !confirm;
+    if (isCorrection && ['confirm_action', 'reschedule_appointment', 'book_appointment', 'cancel_appointment'].includes(result.intent)) {
+      intent = pending.type === 'reschedule' ? 'reschedule_appointment'
+        : pending.type === 'booking' ? 'book_appointment' : 'cancel_appointment';
+      result.intent = intent;
+      entities.appointmentId = pending.payload?.appointmentId || entities.appointmentId;
+      pendingStore.consumePending(uid, clientNonce || pending.nonce); // invalidate stale proposal
+    }
+
+    // ---- Task context: fill gaps from the previous turn without re-asking ----
+    // If the patient is mid-task (e.g. asked "move it to Friday", we asked
+    // "morning or afternoon?") the follow-up often carries ONLY the missing piece.
+    if (taskCtx?.task && !['smalltalk', 'unclear', 'change_language', 'repeat'].includes(intent)) {
+      // A fresh booking never inherits dates from a reschedule task — that produced
+      // "did you mean 2026?" for brand-new booking requests.
+      const inheritsDates = !(intent === 'book_appointment' && taskCtx.task === 'reschedule');
+      if (inheritsDates && !entities.date && taskCtx.requestedDate) entities.date = taskCtx.requestedDate;
+      if (inheritsDates && !entities.time && !entities.timePreference && taskCtx.requestedTime) entities.time = taskCtx.requestedTime;
+      if (taskCtx.task === 'reschedule') {
+        // continuing a reschedule — the target appointment is already known
+        if (taskCtx.appointmentId && !entities.appointmentId) entities.appointmentId = taskCtx.appointmentId;
+        // follow-up supplying a replacement slot for the current task. The LLM often
+        // classifies "move it to Friday 11" as check_availability/unclear — route it back
+        // to the reschedule workflow. "Book a NEW appointment" starts a fresh booking.
+        const booksNew = /\bbook\b/i.test(message) && !/\b(move|change|reschedul|swap|transfer)\b/i.test(message);
+        const moveWords = /\b(move|change|reschedul|swap|transfer|how about|what about|make it)\b/i.test(message);
+        if (!booksNew && moveWords && intent === 'unclear') {
+          // Short follow-up the LLM couldn't classify — extract the replacement slot from
+          // the raw message (parseDateToISO/parseTimeToHHmm handle natural text)
+          intent = 'reschedule_appointment';
+          result.intent = 'reschedule_appointment';
+          if (!entities.date) entities.date = message;
+          if (!entities.time) entities.time = message;
+        } else if (!booksNew && (entities.date || entities.time || entities.timePreference)
+            && ['check_availability', 'confirm_action', 'unclear', 'smalltalk'].includes(intent)) {
+          intent = 'reschedule_appointment';
+          result.intent = 'reschedule_appointment';
+        }
+      }
+    }
 
     // Anti-invention date guard: applies to NEW booking dates only. For reschedule/cancel/
     // check_appointments the date IDENTIFIES an existing appointment (whose original date may
@@ -98,6 +162,15 @@ router.post('/receptionist', verifyAuth(false), aiRateLimit, async (req, res) =>
     if (entities.date && bookingish) {
       const parsed = require('../services/appointmentTools').parseDateToISO(entities.date);
       if (parsed?.yearInvented) {
+        // The clarification belongs to THIS booking — persist the booking task with the
+        // stated details so the follow-up ("2026, December 23 at 10 AM") continues the
+        // booking instead of being re-routed into an older reschedule task.
+        await require('../services/taskContext').update(uid, {
+          task: 'booking',
+          requestedDate: entities.date,
+          requestedTime: entities.time || null,
+          appointmentId: null,
+        }).catch(() => {});
         const errCard = { action: 'error', code: 'year_unclear', statedYear: parsed.statedYear };
         return res.json({
           reply: `I want to make sure I heard the year correctly — did you mean ${suggestedYear(parsed.statedYear)}? Please tell me the full date including the year.`,
@@ -112,14 +185,12 @@ router.post('/receptionist', verifyAuth(false), aiRateLimit, async (req, res) =>
       if (parsed?.iso) entities.date = parsed.iso;
     }
     if (entities.time === 'morning' && !entities.timePreference) entities.timePreference = 'morning';
-
-    // Confirmation detection: pending proposal exists and patient agrees
-    let confirm = entities.confirm === true;
-    if (!confirm && pending && /^(yes|yeah|haa|yep|ok(ay)?|sure|confirm|go ahead|please do|yes please|that's right|ஆமாம்|ஆமா|हाँ|是|好|对|ya|ha|betul)\b/i.test(message)) {
-      confirm = true;
+    // Weekday entity: "friday" / "next friday" resolved against the CURRENT Malaysian date
+    if (entities.date && /^(next\s+)?(sunday|monday|tuesday|wednesday|thursday|friday|saturday)$/i.test(entities.date)) {
+      entities.weekday = entities.date.replace(/^next\s+/i, '');
+      entities.date = null;
     }
 
-    let intent = result.intent;
     console.log('[CareLingo AI] intent:', intent, '| entities:', JSON.stringify(entities), '| pending:', pending?.type || null, '| confirm:', confirm);
 
     // Resolve which action to run
@@ -259,6 +330,25 @@ router.post('/receptionist', verifyAuth(false), aiRateLimit, async (req, res) =>
         actionResult.pendingNonce = issued.nonce;
         actionResult.expiresAt = issued.expiresAt;
       } else if (actionResult?.action === 'confirm_reschedule') {
+        // Unavailable replacement slot (taken or clinic closed): do NOT stage a pending —
+        // nothing is executable until the patient picks a real alternative.
+        if (actionResult.available === false) {
+          const st = require('../services/speechText');
+          let reply;
+          if (actionResult.closed) {
+            const alt = (actionResult.alternatives || [])[0];
+            reply = `The clinic is closed on ${st.spokenDate(actionResult.newDate, language)}. `
+              + (alt ? `The next open day is ${st.spokenDate(alt.date, language)}. Which day would you prefer?` : 'Please suggest another day.');
+          } else {
+            const alts = actionResult.alternatives || [];
+            reply = `${st.spokenTime(actionResult.newTime, language)} on ${st.spokenDate(actionResult.newDate, language)} is already taken. `
+              + (alts.length ? `I have ${alts.slice(0, 3).map((tm) => st.spokenTime(tm, language)).join(', ')} free that day — which would you like?` : 'Please try another time or day.');
+          }
+          return res.json({
+            reply, intent, entities, missing: [], needsClarification: true,
+            action: actionResult, pendingNonce: null, replyLanguage: language,
+          });
+        }
         const issued = pendingStore.createPending(uid, {
           type: 'reschedule',
           payload: { appointmentId: actionResult.appointment.id, newDate: actionResult.newDate, newTime: actionResult.newTime },
@@ -266,6 +356,31 @@ router.post('/receptionist', verifyAuth(false), aiRateLimit, async (req, res) =>
         pendingOut = { nonce: issued.nonce, expiresAt: issued.expiresAt };
         actionResult.pendingNonce = issued.nonce;
         actionResult.expiresAt = issued.expiresAt;
+      } else if (actionResult?.action === 'my_appointments' && actionResult.rescheduleAsk) {
+        // Orchestrator: appointment located, replacement slot not yet known.
+        // Deterministic ask — never leave the patient with just "let me check".
+        const a = actionResult.upcoming?.[0];
+        if (actionResult.missingInfo === 'which_appointment' || actionResult.upcoming?.length > 1) {
+          const st = require('../services/speechText');
+          actionResult.replyOverride = null; // LLM turn-2 builds the list question from real data
+        } else if (a) {
+          const st = require('../services/speechText');
+          const summary = st.appointmentSummary({ doctor: a.doctorName, date: a.date, time: a.time, clinic: 'CareLingo Demo Clinic (KL)' }, language);
+          const what = (result.missing || []).includes('new_time') ? 'what time' : 'when';
+          // task context must persist even on this early-return path so the follow-up
+          // ("move it to Friday 11") routes back into the reschedule workflow
+          await require('../services/taskContext').update(uid, {
+            task: 'reschedule',
+            appointmentId: a.id,
+            requestedDate: null,
+            requestedTime: null,
+          }).catch(() => {});
+          return res.json({
+            reply: `I found your appointment — ${summary.replace(/\.$/, '')}. When would you like to move it to?`,
+            intent, entities, missing: result.missing || ['new_date'], needsClarification: true,
+            action: actionResult, pendingNonce: null, replyLanguage: language,
+          });
+        }
       } else if (actionResult?.action === 'error' && actionResult.code === 'year_unclear') {
         // Availability check flagged an invented year — ask, don't guess
         return res.json({
@@ -285,7 +400,7 @@ router.post('/receptionist', verifyAuth(false), aiRateLimit, async (req, res) =>
     const factActions = new Set([
       'confirm_booking', 'booking_confirmed', 'cancel_done', 'reschedule_done',
       'slot_taken', 'queue_status', 'checked_in', 'scanned_read', 'scanned_list',
-      'confirm_cancel', 'confirm_reschedule', 'confirm_reschedule_pending',
+      'confirm_cancel', 'confirm_reschedule', 'confirm_reschedule_pending', 'error',
     ]);
     let usedTemplate = false;
     if (actionResult && factActions.has(actionResult.action)) {
@@ -328,16 +443,57 @@ router.post('/receptionist', verifyAuth(false), aiRateLimit, async (req, res) =>
           finalReply = st.queueSummary({ queueOpen: true, myNumber: a.queue.number, currentServing: null, patientsAhead: a.queue.patientsAhead }, language);
           usedTemplate = true;
           break;
+        case 'confirm_reschedule': {
+          // Deterministic proposal: BOTH the existing appointment and the replacement —
+          // the LLM must never rephrase these facts (it previously said "book" for a move).
+          if (a.available === false) {
+            finalReply = a.closed
+              ? `The clinic is closed on ${st.spokenDate(a.newDate, language)}.`
+              : st.slotTakenSummary({ date: a.newDate, alternatives: a.alternatives || [] }, language);
+          } else {
+            finalReply = `Your appointment ${a.appointment.reference} is on ${st.spokenDate(a.appointment.date, language)} at ${st.spokenTime(a.appointment.time, language)}. `
+              + `I can move it to ${st.spokenDate(a.newDate, language)} at ${st.spokenTime(a.newTime, language)}. Shall I confirm this change?`;
+          }
+          usedTemplate = true;
+          break;
+        }
+        case 'error': {
+          // Honest, deterministic failure messages — the LLM must never soften an
+          // unexecuted operation into a promise ("let me check…").
+          const honest = {
+            no_appointment: 'You don\'t have any upcoming appointments to change right now. I can book a new one for you if you tell me the date and time.',
+            no_appointments: 'You don\'t have any upcoming appointments to change right now.',
+          };
+          if (honest[a.code]) { finalReply = honest[a.code]; usedTemplate = true; }
+          break;
+        }
         default:
           break;
       }
-      if (usedTemplate && a.action !== 'confirm_booking' && a.action !== 'error') {
+      if (usedTemplate && a.action !== 'confirm_booking' && a.action !== 'confirm_reschedule' && a.action !== 'error') {
         // Append the conversational first-turn reply when it adds warmth and doesn't
         // conflict with facts (e.g. "Certainly!" from the model).
         if (reply && reply.length < 160 && !/\d{1,2}[:.]?\d{0,2}\s*(AM|PM|மணி|点)/i.test(reply)) {
           finalReply = reply.replace(/[.。]+$/, '') + '. ' + finalReply;
         }
       }
+    }
+
+    // Persist task context so follow-ups resolve without re-asking
+    const tc = require('../services/taskContext');
+    if (intent === 'reschedule_appointment') {
+      await tc.update(uid, {
+        task: 'reschedule',
+        appointmentId: actionResult?.appointment?.id || actionResult?.appointment?.id || (actionResult?.upcoming?.[0]?.id ?? null),
+        requestedDate: entities?.date || null,
+        requestedTime: entities?.time || null,
+      });
+    } else if (intent === 'book_appointment') {
+      await tc.update(uid, { task: 'booking', requestedDate: entities?.date || null, requestedTime: entities?.time || null, appointmentId: null });
+    } else if (['cancel_appointment', 'confirm_action', 'check_queue', 'check_in'].includes(intent) || intent.startsWith('navigate_')) {
+      await tc.update(uid, { task: intent.replace('_appointment', '').replace('confirm_action', 'pending_confirm'), appointmentId: actionResult?.appointment?.id || null });
+    } else if (intent === 'smalltalk' && !pending) {
+      await tc.clear(uid);
     }
 
     res.json({

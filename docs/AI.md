@@ -215,6 +215,41 @@ Firestore is the single source of truth: the receptionist, My Appointments page,
 - **TTS language**: the backend returns `replyLanguage` (the patient's preferred language from Firestore) and the frontend uses it for speech, so replies are always spoken in the correct language.
 - **Audio Diagnostic Panel**: five tests (browser tone, direct ILMU TTS, authenticated backend, browser TTS, async playback) with specific error names and messages — accessible from "Having audio problems?" link.
 
+## Agentic multi-step execution (Phase 7 hardening)
+
+The receptionist no longer executes one tool per user turn. A bounded orchestrator
+(`server/services/agenticOrchestrator.js`) chains read-only tools inside a single request:
+
+1. Resolve the task (booking / reschedule / cancel / queue / family / notifications).
+2. Retrieve the patient's real records (find appointment, list appointments).
+3. Check actual availability of the requested replacement slot.
+4. Propose (nonce-protected) or ask one clarification — never a dead-end.
+5. On confirmation, execute the transaction and verify the Firestore result.
+
+Key guarantees:
+
+- **Identify vs replace:** a stated date equal to (or in the past relative to) the
+  appointment's own date identifies the appointment; only a future, different date is
+  treated as the replacement. LLM-invented past years on replacements are re-interpreted
+  into the current/next year (safe — the target is already bound by id in the task context).
+- **Task context** (`server/services/taskContext.js`, Firestore, per-uid, 30-min TTL):
+  follow-ups like "morning" or "move it to Friday" resolve without repeating details;
+  corrections ("actually, make it Friday") invalidate the pending nonce and stage a fresh
+  verified proposal.
+- **Natural parsing:** word-number dates/times ("december sixteen", "ten am", "the
+  sixteenth of december", "three thirty pm") and weekday words ("friday" → next Friday
+  against the current Malaysian date) are parsed server-side.
+- **Never a dead-end:** taken slots return real alternatives; closed days return the next
+  open days; failures return honest deterministic messages with the error card.
+- **Processing feedback:** the avatar shows operation-specific states ("Rescheduling your
+  appointment…", "Contacting Family Bridge…") driven by the actual backend operation.
+- **Security unchanged:** every step calls the same allowlisted, ownership-checked tools;
+  writes still require the nonce-protected confirmation; no unrestricted model access.
+
+E2E: `server/scripts/testAgenticReschedule.js` (21 checks) — the reported utterance,
+identify-then-replace, corrections, confirmation, taken-slot alternatives, Firestore
+verification. Browser-verified live (booking + reschedule in the real UI).
+
 ## Limitations
 
 - Tamil speech *input* is unreliable on all available services (see Tamil strategy above).

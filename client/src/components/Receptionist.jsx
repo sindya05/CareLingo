@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
  * Visual-only: `state` drives listening/thinking/speaking animations.
  * No real speech or AI is connected yet (Phase 4).
  */
-export default function Receptionist({ state = 'idle', size = 168 }) {
+export default function Receptionist({ state = 'idle', size = 168, taskLabel }) {
   const classes = ['receptionist'];
   if (state === 'speaking') classes.push('speaking');
   if (state === 'thinking') classes.push('thinking');
@@ -14,9 +14,9 @@ export default function Receptionist({ state = 'idle', size = 168 }) {
   const chipText = {
     idle: '😊 Ready to help',
     listening: '👂 Listening…',
-    thinking: '💭 Understanding…',
-    processing: '🔎 Checking information…',
-    performing: '⚙️ Doing it for you…',
+    thinking: '💭 Understanding your request…',
+    processing: taskLabel ? `🔎 ${taskLabel}` : '🔎 Checking information…',
+    performing: taskLabel ? `⚙️ ${taskLabel}` : '⚙️ Doing it for you…',
     speaking: '💬 Speaking…',
     error: '😔 Something went wrong — please try again',
   }[state] || '😊 Ready to help';

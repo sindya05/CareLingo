@@ -17,22 +17,44 @@ const SLOT_TIMES = ['09:00', '09:30', '10:00', '10:30', '11:00', '11:30', '14:00
 
 function db() { return getFirestore(); }
 
-/** Parse "6 PM", "18:00", "6.30 pm" → HH:mm 24h. Returns null if unparseable. */
+/** Parse "6 PM", "18:00", "6.30 pm", "10", "sixteen", "threethirty" → HH:mm 24h.
+ * Bare numbers are accepted as clock hours (9..12 → morning, 13..18 → afternoon). */
 function parseTimeToHHmm(raw) {
-  if (!raw) return null;
+  if (raw === null || raw === undefined) return null;
   const t = String(raw).trim().toLowerCase();
-  let m = t.match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)/);
+  let m = t.match(/^(\d{1,2})(?::(\d{2}))?(?:\s*(am|pm|a\.m\.|p\.m\.))?$/);
   if (m) {
-    let h = parseInt(m[1], 10) % 12;
-    if (/p/.test(m[3])) h += 12;
-    return `${String(h).padStart(2, '0')}:${m[2] || '00'}`;
+    let h = parseInt(m[1], 10);
+    if (m[3]) {
+      h = h % 12;
+      if (/p/.test(m[3])) h += 12;
+    } else if (!m[2] && h >= 13 && h <= 18) {
+      // bare "14"/"16" — afternoon clock hour; morning hours 1..12 stay as-is
+      if (h > 12) h = h; // already 24h
+    }
+    if (h >= 0 && h <= 23 && (!m[2] || (parseInt(m[2], 10) >= 0 && parseInt(m[2], 10) <= 59))) {
+      return `${String(h).padStart(2, '0')}:${m[2] || '00'}`;
+    }
+    return null;
   }
   m = t.match(/^(\d{1,2}):(\d{2})$/);
   if (m) return `${String(Math.min(23, +m[1])).padStart(2, '0')}:${m[2]}`;
+  // English word numbers ("ten am", "sixteen", "three thirty pm")
+  const words = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, noon: 12, midday: 12 };
+  const halves = { thirty: 30, fifteen: 15, 'half': 30, fifteen2: 15 };
+  const wm = t.match(/^([a-z]+)(?:\s*([a-z]+))?\s*(am|pm)?$/);
+  if (wm && words[wm[1]] !== undefined) {
+    let h = words[wm[1]];
+    let min = 0;
+    if (wm[2] && halves[wm[2]]) min = halves[wm[2]];
+    if (wm[3] === 'pm' && h < 12) h += 12;
+    if (h >= 0 && h <= 23) return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
+  }
   return null;
 }
 
-/** Parse a natural date ("december 12", "2026-12-12", "tomorrow") → { iso, yearInvented }.
+/** Parse a natural date ("december 12", "16 december", "december the sixteenth",
+ * "the 16th of december", "2026-12-12", "tomorrow") → { iso, yearInvented }.
  * yearInvented=true when the source explicitly stated a PAST year — the caller must ask the
  * patient for clarification instead of silently changing the year. */
 function parseDateToISO(raw) {
@@ -52,9 +74,72 @@ function parseDateToISO(raw) {
     }
     return { iso: t, yearInvented: false };
   }
+  // Word-number days. Lookup normalises separators: "twentyfourth" / "twenty fourth" /
+  // "twenty-fourth" all resolve to 24 — speech and ASR produce all three forms.
+  const dayWords = { first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6, seventh: 7, eighth: 8, ninth: 9, tenth: 10, eleven: 11, eleventh: 11, twelve: 12, twelfth: 12, thirteen: 13, thirteenth: 13, fourteen: 14, fourteenth: 14, fifteen: 15, fifteenth: 15, sixteen: 16, sixteenth: 16, seventeen: 17, seventeenth: 17, eighteen: 18, eighteenth: 18, nineteen: 19, nineteenth: 19, twenty: 20, twentieth: 20, twentyone: 21, twentytwo: 22, twentythree: 23, twentyfour: 24, twentyfive: 25, twentysix: 26, twentyseven: 27, twentyeight: 28, twentynine: 29, thirty: 30, thirtyone: 31 };
+  const dayWordOrdinal = (s) => {
+    const key = String(s).trim().toLowerCase().replace(/[-\s]+/g, '');
+    if (dayWords[key] !== undefined) return dayWords[key];
+    // ordinal suffixes: twentieth→twenty, sixteenth→sixteen, etc.
+    if (key.endsWith('th')) {
+      const base = key.slice(0, -2);
+      if (dayWords[base] !== undefined) return dayWords[base];
+    }
+    // twentythird → twenty + third
+    const m = key.match(/^(twenty|thirty)([a-z]+)$/);
+    if (m) {
+      const units = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6, seventh: 7, eighth: 8, ninth: 9, tenth: 10 };
+      if (units[m[2]] !== undefined) return (m[1] === 'twenty' ? 20 : 30) + units[m[2]];
+    }
+    return undefined;
+  };
+  const months = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
+  // "<month> [the] <word-day>" or "the <word-day> of <month>" (hyphenated days allowed)
+  let wm = t.match(/(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s*(?:the\s*)?([a-z]+(?:[\s-][a-z]+)?)(?:\s*\d{4})?$/);
+  if (wm && dayWordOrdinal(wm[2]) !== undefined) {
+    const month = months[wm[1]];
+    const day = dayWordOrdinal(wm[2]);
+    let year = today.getFullYear();
+    if (month < today.getMonth() || (month === today.getMonth() && day < today.getDate())) year += 1;
+    return { iso: iso(new Date(year, month, day)), yearInvented: false };
+  }
+  wm = t.match(/the\s+([a-z ]+?)\s+of\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*/);
+  if (wm && dayWordOrdinal(wm[1]) !== undefined) {
+    const month = months[wm[2]];
+    const day = dayWordOrdinal(wm[1]);
+    let year = today.getFullYear();
+    if (month < today.getMonth() || (month === today.getMonth() && day < today.getDate())) year += 1;
+    return { iso: iso(new Date(year, month, day)), yearInvented: false };
+  }
+  // Bare word day before the month ("sixteen december")
+  const wordDayOnly = t.match(/^([a-z ]+?)\s+(?:of\s+)?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*$/);
+  if (wordDayOnly && dayWordOrdinal(wordDayOnly[1]) !== undefined) {
+    const day = dayWordOrdinal(wordDayOnly[1]);
+    const month = months[wordDayOnly[2]];
+    let year = today.getFullYear();
+    if (month < today.getMonth() || (month === today.getMonth() && day < today.getDate())) year += 1;
+    return { iso: iso(new Date(year, month, day)), yearInvented: false };
+  }
+  // Numeric day before month ("16 december", "16th of december")
+  m = t.match(/^(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*(?:\s+(\d{4}))?$/);
+  if (m) {
+    const day = parseInt(m[1], 10);
+    const month = months[m[2]];
+    let year = m[3] ? parseInt(m[3], 10) : today.getFullYear();
+    if (!m[3] && (month < today.getMonth() || (month === today.getMonth() && day < today.getDate()))) year += 1;
+    return { iso: iso(new Date(year, month, day)), yearInvented: false };
+  }
+  // "the 16th of december" — ordinal number before "of <month>"
+  m = t.match(/the\s+(\d{1,2})(?:st|nd|rd|th)?\s+of\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*/);
+  if (m) {
+    const day = parseInt(m[1], 10);
+    const month = months[m[2]];
+    let year = today.getFullYear();
+    if (month < today.getMonth() || (month === today.getMonth() && day < today.getDate())) year += 1;
+    return { iso: iso(new Date(year, month, day)), yearInvented: false };
+  }
   m = t.match(/(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s*(\d{1,2})/);
   if (m) {
-    const months = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
     const month = months[m[1]];
     const day = parseInt(m[2], 10);
     let year = today.getFullYear();

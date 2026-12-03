@@ -39,6 +39,7 @@ export default function ReceptionistPage() {
   const [voiceConsent, setVoiceConsent] = useState(() => sessionStorage.getItem('cl_voice_consent') === 'yes');
   const [voiceActivated, setVoiceActivated] = useState(() => sessionStorage.getItem('cl_voice_activated') === 'yes');
   const [showDiagnostics, setShowDiagnostics] = useState(false);
+  const [taskLabel, setTaskLabel] = useState(null); // operation-specific processing text
   const logRef = useRef(null);
   const historyRef = useRef([]);
   const busyRef = useRef(false);
@@ -87,6 +88,50 @@ export default function ReceptionistPage() {
         kind: 'done',
         title: '📅 Appointment rescheduled',
         rows: [['Reference', action.appointment.reference], ['New date', action.appointment.date], ['New time', action.appointment.time], ['Doctor', action.appointment.doctor || '—']],
+      };
+    } else if (action.action === 'my_appointments' && action.rescheduleAsk) {
+      // Orchestrator located the appointment — shows which one and asks for the new slot
+      card = {
+        kind: 'list',
+        title: '📋 Appointment found — what would you like to change it to?',
+        rows: (action.upcoming || []).slice(0, 4).map((a) => [`${a.date} ${a.time}`, `${a.doctorName || ''} (${a.reference})`]),
+      };
+    } else if (action.action === 'confirm_reschedule') {
+      // Multi-step proposal: old → new, plus real alternatives when taken/closed
+      card = {
+        kind: action.available === false ? 'unavailable' : 'confirm',
+        title: action.available === false
+          ? (action.closed ? '📅 Clinic closed on the requested day' : '📅 Requested time unavailable')
+          : '📅 Reschedule proposal — confirm?',
+        rows: [
+          ...(action.available !== false ? [
+            ['From', `${action.appointment.date} ${action.appointment.time}`],
+            ['To', `${action.newDate} ${action.newTime}`],
+            ['Reference', action.appointment.reference],
+          ] : [['Requested', `${action.newDate} ${action.newTime}`]]),
+        ],
+        alternatives: action.available === false ? (action.alternatives || []) : [],
+      };
+    } else if (action.action === 'family_list') {
+      card = {
+        kind: 'list',
+        title: '👨‍👩‍👧 Your linked family members',
+        rows: (action.family || []).map((f) => [f.name || 'Family member', (f.permissions || []).length + ' permissions']),
+      };
+    } else if (action.action === 'family_assistance_sent') {
+      card = {
+        kind: 'done',
+        title: '🙋 Assistance request sent',
+        rows: [
+          ['Type', (action.assistanceType || 'other').replace(/_/g, ' ')],
+          ['Notified', `${action.familyCount} family member(s)`],
+        ],
+      };
+    } else if (action.action === 'notifications_list') {
+      card = {
+        kind: 'list',
+        title: '🔔 Your notifications',
+        rows: (action.notifications || []).slice(0, 4).map((n) => [n.title, n.body?.slice(0, 60) || '']),
       };
     } else if (action.action === 'my_appointments') {
       card = {
@@ -187,6 +232,19 @@ export default function ReceptionistPage() {
     }
   };
 
+  const TASK_LABELS = [
+    // [regex over user text, processing label] — matches the operation the backend runs
+    [/reschedul|move|change.*(appointment|time|date)|மாத்த|tukar/i, 'Rescheduling your appointment…'],
+    [/cancel|batalkan|batal|取消|ரத்து/i, 'Cancelling your appointment…'],
+    [/book|appointment|doctor|clinic|பாக்க|tempahan|预约/i, 'Checking appointments & availability…'],
+    [/queue|number|serving|check ?in|வரிசை|nombor|排队/i, 'Retrieving queue information…'],
+    [/family|daughter|son|caregiver|குடும்ப|keluarga|家人/i, 'Contacting Family Bridge…'],
+    [/notif|message|reply/i, 'Retrieving your notifications…'],
+    [/scan|card|அட்டை|kad/i, 'Reading your appointment cards…'],
+    [/where|navigate|pharmacy|toilet|counter|எங்கே|jalan/i, 'Finding your way…'],
+  ];
+  const taskLabelFor = (text) => (TASK_LABELS.find(([re]) => re.test(text || '')) || [])[1] || null;
+
   const submitMessage = async (text) => {
     const msg = (text || '').trim();
     if (!msg || busyRef.current) return; // duplicate submission guard
@@ -194,7 +252,8 @@ export default function ReceptionistPage() {
     tts.stop(); // prevent overlapping playback
     addMessage('user', msg);
     historyRef.current.push({ role: 'user', text: msg });
-    setState('thinking');
+    setTaskLabel(taskLabelFor(msg));
+    setState('processing');
     setNotice('');
     try {
       const result = await sendReceptionistMessage({
@@ -219,7 +278,10 @@ export default function ReceptionistPage() {
       // Voice-first: ALWAYS speak the final reply (grounded in the real action result —
       // references, dates, statuses), even when the intent navigates. The spoken result is
       // the primary channel for elderly users.
-      if (performing) setState('performing');
+      if (performing) {
+        setTaskLabel('Completing your request…');
+        setState('performing');
+      }
       speakReply(result.reply, result.replyLanguage);
     } catch (err) {
       setState('error');
@@ -227,6 +289,7 @@ export default function ReceptionistPage() {
       setTimeout(() => setState('idle'), 2500);
     } finally {
       busyRef.current = false;
+      setTaskLabel(null);
     }
   };
   submitMessageRef.current = submitMessage;
@@ -390,7 +453,7 @@ export default function ReceptionistPage() {
       )}
       {notice && <div className="notice" style={{ marginBottom: '1rem' }}>{notice}</div>}
 
-      <Receptionist state={state} />
+      <Receptionist state={state} taskLabel={taskLabel} />
       <div style={{ display: 'flex', justifyContent: 'center', margin: '0.8rem 0 1.2rem' }}>
         <VoiceWave active={state === 'listening' || state === 'speaking'} />
       </div>
