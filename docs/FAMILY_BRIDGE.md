@@ -101,6 +101,72 @@ Rules also use `status == 'active'` for the linked-caregiver read paths (`users`
 | GET `/patients/:uid/scanned` | caregiver (view_scanned) | Scanned cards |
 | POST `/assistance` · GET `/assistance` · PUT `/assistance/:id/status` | patient / caregiver | Request lifecycle |
 
+## Two-way conversations, temporary permissions and contextual consent (Phase 7 extension)
+
+### Conversation threads
+
+Every assistance request has a live message thread (`assistanceRequests/{id}/messages`).
+- Both the patient and authorised caregivers can send multiple messages; history is
+  preserved in order with sender names and timestamps.
+- Live Firestore listeners update both portals without refreshing; unread counts per
+  participant are tracked via `readBy` arrays and a "mark read" endpoint.
+- 🔊 Listen buttons read messages aloud using the existing TTS stack (reused hooks).
+- Legacy single `response` fields are migrated into the thread on first open
+  (idempotent — tagged `legacy: true`, no duplicates).
+- Notification previews are generic ("Open Family Bridge to read the message") — no
+  sensitive content leaks into notification bodies.
+- Completed/cancelled requests become read-only; history is preserved.
+
+### Temporary request-scoped permissions
+
+For assistance tasks that need caregiver access (booking, rescheduling, cancellation,
+viewing details/queue/scanned cards), the patient can grant a **temporary permission
+scoped to that single request**:
+
+`assistanceRequests/{id}/temporaryPermissions/{caregiverUid}_{operation}`
+
+Each grant stores caregiver UID, operation, status, consent timestamp and expiry
+(default 24 h). Backend enforcement (`checkTemporaryPermission`) validates on every use:
+- the caller is an authorised recipient,
+- the request is still open,
+- the permission is active and unexpired,
+- the family relationship is still active.
+A **booking** permission is single-use — consumed in a transaction right after the
+booking succeeds, preventing duplicates from one grant. Temporary permissions never
+confer any other capability, and they are expired automatically when the request
+completes, is cancelled, expires, or the relationship is revoked.
+
+### Contextual consent UI
+
+- Patient: choosing "Help me book an appointment" opens a plain-language permission
+  dialog with three options — allow for this request only, allow future bookings, or
+  send without permission. Explicit confirmation is required; nothing is granted silently.
+- Caregiver: requests without permission show "🔑 Request booking permission"
+  (anti-spam: one open ask per operation). The patient approves or declines; the
+  caregiver's Book Appointment button appears immediately on approval.
+- Booking happens inline in the request (clinic slots, review, explicit confirm) using
+  the same transactional appointment tools; the appointment is saved under the patient's
+  UID with the caregiver recorded as the authorised booking actor and associated with
+  the request, and the verified details are posted into the conversation.
+
+### AI receptionist integration
+
+Natural commands map to new allowlisted backend tools: "read my family's latest reply"
+(`read_family_replies`), "tell my brother that Monday morning is fine"
+(`send_family_message` with recipientName/messageText), "allow my brother to book"
+(`grant_family_permission` — requires explicit patient confirmation before granting).
+
+### Translation
+
+Outgoing messages can be translated via the existing ILMU chat API
+(`translateText` — strict prompt preserving dates, times, names and references).
+The original message is always preserved and viewable; translation failure falls back
+to the original text.
+
+E2E: `server/scripts/testThreads.js` (23 checks — two-way threads, unread/read state,
+temp-permission grant/approval/decline/expiry/revocation, single-use booking, anti-spam,
+outsider access blocked). Browser-verified with two authenticated sessions.
+
 ## Testing
 
 ```

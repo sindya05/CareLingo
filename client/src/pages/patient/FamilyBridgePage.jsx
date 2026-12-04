@@ -3,8 +3,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useApp } from '../../context/AppContext';
 import DemoBanner from '../../components/DemoBanner';
 import { db, firebaseReady } from '../../firebase/config';
-import { doc, onSnapshot, collection, query, where } from 'firebase/firestore';
-import { useCareLingoTts } from '../../hooks/useCareLingoVoice';
+import { doc, onSnapshot, collection, query, where } from 'firebase/firestore';import { useCareLingoTts } from '../../hooks/useCareLingoVoice';
 import {
   createFamilyInvitation,
   updateFamilyLinkStatus,
@@ -13,7 +12,10 @@ import {
   setAssistanceRequestStatus,
   getFamilyLinksForPatient,
   listAssistanceRequests,
+  migrateLegacyReply,
+  grantTemporaryPermission,
 } from '../../services/familyBridgeClient';
+import AssistanceRequestConversation from '../../components/AssistanceRequestConversation';
 
 const PERMISSION_LABELS = {
   view_appointments: 'See my upcoming appointments',
@@ -77,6 +79,30 @@ export default function FamilyBridgePage() {
   const [sentNote, setSentNote] = useState(null); // {ok, text}
   const [busy, setBusy] = useState(false);
   const [revokeTarget, setRevokeTarget] = useState(null); // link awaiting revoke confirmation
+  const [conversationRequest, setConversationRequest] = useState(null); // request id with open thread
+  const [permDialog, setPermDialog] = useState(null); // {type, caregiverUid, choice} before sending
+  const [permRequests, setPermRequests] = useState([]); // caregiver permission requests awaiting my answer
+
+  // Realtime listener: caregivers' permission requests on my open assistance requests
+  useEffect(() => {
+    if (!firebaseReady || !user?.uid || requests.length === 0) return;
+    const unsubs = [];
+    requests.forEach((r) => {
+      const q = query(collection(db, 'assistanceRequests', r.id, 'permissionRequests'), where('status', '==', 'pending'));
+      const unsub = onSnapshot(q, (snap) => {
+        snap.docs.forEach((d) => {
+          const data = d.data();
+          setPermRequests((prev) => {
+            const next = prev.filter((p) => p.id !== d.id);
+            next.push({ id: d.id, requestId: r.id, requestType: r.type, ...data });
+            return next;
+          });
+        });
+      }, () => {});
+      unsubs.push(unsub);
+    });
+    return () => unsubs.forEach((u) => u());
+  }, [requests, user?.uid]);
 
   // Realtime links (fallback to one-shot fetch when Firebase is off)
   useEffect(() => {
@@ -139,14 +165,35 @@ export default function FamilyBridgePage() {
     setBusy(false);
   };
 
+  // Permission-needing assistance types → contextual permission dialog before sending
+  const PERMISSION_NEEDS = {
+    book_appointment: { operation: 'book_appointment', label: 'book appointments for you' },
+    manage_visit: { operation: 'view_appointments', label: 'see your appointment details' },
+  };
+
+  const chooseAssistanceType = (type) => {
+    const activeRecipient = active[0];
+    if (activeRecipient && PERMISSION_NEEDS[type]) {
+      // Show the contextual permission dialog BEFORE sending the request
+      setPermDialog({ type, caregiverUid: activeRecipient.caregiverUid, caregiverName: activeRecipient.caregiverName, choice: null });
+    } else {
+      setAssistanceType(type);
+    }
+  };
+
   const sendAssistance = async () => {
     setBusy(true);
     setError('');
     try {
-      await createAssistanceRequest({ type: assistanceType, message: assistanceMsg });
+      const created = await createAssistanceRequest({ type: assistanceType, message: assistanceMsg });
+      // If the patient pre-granted a temporary permission, attach it now
+      if (permDialog?.choice === 'this_request' && created?.id && PERMISSION_NEEDS[assistanceType]) {
+        await grantTemporaryPermission(created.id, permDialog.caregiverUid, PERMISSION_NEEDS[assistanceType].operation).catch(() => {});
+      }
       setSentNote({ ok: true, text: 'Request sent — your family will be notified straight away.' });
       setAssistanceType(null);
       setAssistanceMsg('');
+      setPermDialog(null);
     } catch (e) {
       if (e.code === 'no_eligible_recipient') {
         setSentNote({
@@ -297,13 +344,13 @@ export default function FamilyBridgePage() {
                   key={type}
                   className={`lang-card ${assistanceType === type ? 'selected' : ''}`}
                   style={{ fontSize: '1rem', padding: '0.9rem' }}
-                  onClick={() => setAssistanceType(type)}
+                  onClick={() => chooseAssistanceType(type)}
                 >
                   {label}
                 </button>
               ))}
             </div>
-            {assistanceType && (
+            {assistanceType && !permDialog && (
               <div style={{ marginTop: 10 }}>
                 <textarea
                   className="input"
@@ -351,17 +398,17 @@ export default function FamilyBridgePage() {
                     ⚠️ This older request could not be delivered — no family member had “Receive my requests for help” at the time.
                   </div>
                 )}
-                {r.response && (
-                  <div style={{ marginTop: 6, padding: '0.5rem 0.7rem', background: 'var(--bg, #f0f9ff)', borderRadius: 8, fontSize: '0.95rem' }}>
-                    💬 <strong>Family reply:</strong> {r.response} <span style={{ color: 'var(--muted)', fontSize: '0.85rem' }}>· {timeAgo(r.updatedAt)}</span>
-                  </div>
-                )}
                 <div style={{ display: 'flex', gap: '0.5rem', marginTop: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                  {r.response && (
-                    <button className="btn btn-ghost" style={{ padding: '0.3rem 0.8rem', minHeight: 40 }} onClick={() => speakReply(r)}>
-                      🔊 Listen to reply
-                    </button>
-                  )}
+                  <button
+                    className="btn btn-secondary" style={{ minHeight: 44 }}
+                    onClick={async () => {
+                      // Migrate any legacy single reply into the conversation on first open
+                      try { await migrateLegacyReply(r.id); } catch { /* ignore */ }
+                      setConversationRequest(conversationRequest === r.id ? null : r.id);
+                    }}
+                  >
+                    💬 Open conversation
+                  </button>
                   {undeliverable && (
                     <button
                       className="btn btn-secondary" style={{ minHeight: 40 }}
@@ -391,9 +438,116 @@ export default function FamilyBridgePage() {
                   )}
                   <span style={{ color: 'var(--muted)', fontSize: '0.85rem' }}>{timeAgo(r.createdAt)}</span>
                 </div>
+                {conversationRequest === r.id && (
+                  <div style={{ marginTop: 10, borderTop: '1px solid var(--line)', paddingTop: 10 }}>
+                    <AssistanceRequestConversation requestId={r.id} />
+                  </div>
+                )}
+                {/* Caregiver permission requests awaiting my approval */}
+                {permRequests.filter((p) => p.requestId === r.id).map((p) => (
+                  <div key={p.id} className="notice" style={{ marginTop: 8, borderColor: '#93c5fd', background: '#eff6ff' }}>
+                    🔑 <strong>{p.caregiverName || 'Your family member'}</strong> asks permission to{' '}
+                    <strong>{p.operation.replace(/_/g, ' ')}</strong> for this request (expires after 24 hours).
+                    <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                      <button
+                        className="btn btn-primary" style={{ minHeight: 46 }} disabled={busy}
+                        onClick={async () => {
+                          setBusy(true);
+                          try {
+                            const { respondPermissionRequest } = await import('../../services/familyBridgeClient');
+                            await respondPermissionRequest(r.id, p.id, true);
+                            setPermRequests((prev) => prev.filter((x) => x.id !== p.id));
+                          } catch (e) { setError(e.message); }
+                          setBusy(false);
+                        }}
+                      >
+                        ✅ Approve
+                      </button>
+                      <button
+                        className="btn btn-danger" style={{ minHeight: 46 }} disabled={busy}
+                        onClick={async () => {
+                          setBusy(true);
+                          try {
+                            const { respondPermissionRequest } = await import('../../services/familyBridgeClient');
+                            await respondPermissionRequest(r.id, p.id, false);
+                            setPermRequests((prev) => prev.filter((x) => x.id !== p.id));
+                          } catch (e) { setError(e.message); }
+                          setBusy(false);
+                        }}
+                      >
+                        ✖ Decline
+                      </button>
+                    </div>
+                  </div>
+                ))}
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* Contextual permission dialog — shown BEFORE sending permission-needing requests */}
+      {permDialog && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 50, padding: '1rem' }} onClick={() => !busy && setPermDialog(null)}>
+          <div className="card" style={{ maxWidth: 500, width: '100%', maxHeight: '85vh', overflowY: 'auto' }} onClick={(e) => e.stopPropagation()}>
+            <h3>🔐 Permission needed</h3>
+            <div className="notice" style={{ margin: '0.5rem 0 0.8rem', borderColor: '#93c5fd', background: '#eff6ff' }}>
+              {permDialog.caregiverName || 'Your family member'} needs <strong>your permission</strong> to{' '}
+              {PERMISSION_NEEDS[permDialog.type]?.label}. Nothing is shared without your approval.
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <button
+                className={`btn ${permDialog.choice === 'this_request' ? 'btn-primary' : 'btn-secondary'}`} style={{ minHeight: 56, textAlign: 'left' }}
+                onClick={() => setPermDialog({ ...permDialog, choice: 'this_request' })}
+              >
+                1️⃣ Allow for <strong>this request only</strong><br />
+                <span style={{ fontSize: '0.85rem', fontWeight: 400 }}>Access expires when the request is done (24 hours max).</span>
+              </button>
+              <button
+                className={`btn ${permDialog.choice === 'future' ? 'btn-primary' : 'btn-secondary'}`} style={{ minHeight: 56, textAlign: 'left' }}
+                onClick={() => setPermDialog({ ...permDialog, choice: 'future' })}
+              >
+                2️⃣ Allow <strong>future</strong> {PERMISSION_NEEDS[permDialog.type]?.label}<br />
+                <span style={{ fontSize: '0.85rem', fontWeight: 400 }}>You can remove this any time.</span>
+              </button>
+              <button
+                className={`btn ${permDialog.choice === 'none' ? 'btn-primary' : 'btn-secondary'}`} style={{ minHeight: 56, textAlign: 'left' }}
+                onClick={() => setPermDialog({ ...permDialog, choice: 'none' })}
+              >
+                3️⃣ Send the request <strong>without permission</strong><br />
+                <span style={{ fontSize: '0.85rem', fontWeight: 400 }}>Your family member can ask you for permission later.</span>
+              </button>
+            </div>
+            <div style={{ display: 'flex', gap: '0.5rem', marginTop: 12 }}>
+              <button
+                className="btn btn-primary" style={{ minHeight: 48 }} disabled={!permDialog.choice || busy}
+                onClick={() => {
+                  if (permDialog.choice === 'future') {
+                    // Permanent permission via the existing granular system
+                    const link = active[0];
+                    if (link) {
+                      const op = PERMISSION_NEEDS[permDialog.type].operation;
+                      const next = { ...(link.permissions || {}), [op]: true };
+                      updateFamilyPermissions(link.id, next).then(() => load()).catch(() => {});
+                    }
+                    setAssistanceType(permDialog.type);
+                    setPermDialog(null);
+                  } else if (permDialog.choice === 'this_request') {
+                    setAssistanceType(permDialog.type); // sendAssistance attaches the temp grant
+                    setPermDialog(null);
+                  } else {
+                    setAssistanceType(permDialog.type); // send without permission
+                    setPermDialog(null);
+                  }
+                }}
+              >
+                ✅ Confirm and continue
+              </button>
+              <button className="btn btn-ghost" style={{ minHeight: 48 }} onClick={() => { setPermDialog(null); setAssistanceType(null); }} disabled={busy}>
+                Cancel
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

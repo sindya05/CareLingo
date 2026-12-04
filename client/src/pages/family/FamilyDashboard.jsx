@@ -2,11 +2,15 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import DemoBanner from '../../components/DemoBanner';
+import AssistanceRequestConversation from '../../components/AssistanceRequestConversation';
 import { db, firebaseReady } from '../../firebase/config';
-import { collection, query, where, onSnapshot } from 'firebase/firestore';
+import { collection, collectionGroup, query, where, onSnapshot } from 'firebase/firestore';
 import { useCareLingoTts } from '../../hooks/useCareLingoVoice';
 import { useApp } from '../../context/AppContext';
-import { getLinkedPatients, respondToAssistanceRequest, setAssistanceRequestStatus } from '../../services/familyBridgeClient';
+import {
+  getLinkedPatients, respondToAssistanceRequest, setAssistanceRequestStatus,
+  requestTemporaryPermission, migrateLegacyReply, bookViaRequest, checkAvailability,
+} from '../../services/familyBridgeClient';
 
 const RELATIONSHIP_LABELS = {
   son: 'Son', daughter: 'Daughter', husband: 'Husband', wife: 'Wife',
@@ -58,6 +62,31 @@ export default function FamilyDashboard() {
   const [respondTo, setRespondTo] = useState(null); // requestId being answered
   const [responseText, setResponseText] = useState('');
   const [busy, setBusy] = useState(false);
+  const [openConversation, setOpenConversation] = useState(null); // request id with open thread
+  const [permRequested, setPermRequested] = useState({}); // requestId → asked already
+  const [tempGranted, setTempGranted] = useState({}); // requestId → temporary booking permission active
+  const [bookingFor, setBookingFor] = useState(null); // requestId being booked inline
+  const [notice2, setNotice2] = useState(null); // {ok, text} success notice
+
+  // Track temporary permissions via the BACKEND (the caregiver's collectionGroup
+  // listener is denied by Firestore rules; the backend reads with the Admin SDK).
+  useEffect(() => {
+    if (!firebaseReady || !user?.uid) return;
+    let cancelled = false;
+    const check = async () => {
+      for (const r of requests) {
+        if (['completed', 'cancelled'].includes(r.status)) continue;
+        try {
+          const { checkTempPermission } = await import('../../services/familyBridgeClient');
+          const res = await checkTempPermission(r.id);
+          if (!cancelled) setTempGranted((s) => ({ ...s, [r.id]: res.granted === true }));
+        } catch { /* keep last state */ }
+      }
+    };
+    check();
+    const interval = setInterval(check, 15000); // grants appear within ~15s
+    return () => { cancelled = true; clearInterval(interval); };
+  }, [requests, user?.uid]);
 
   // Linked patients — realtime. The backend list resolves patient names via the
   // Admin SDK (rules-independent); the familyLinks onSnapshot then merges the
@@ -147,6 +176,11 @@ export default function FamilyDashboard() {
       {error && (
         <div className="notice" style={{ borderColor: '#fecaca', background: '#fef2f2', color: '#b91c1c' }}>⚠️ {error}</div>
       )}
+      {notice2 && (
+        <div className="notice" style={{ borderColor: notice2.ok ? '#bbf7d0' : '#fecaca', background: notice2.ok ? '#f0fdf4' : '#fef2f2', color: notice2.ok ? '#166534' : '#b91c1c' }}>
+          {notice2.ok ? '✅ ' : '⚠️ '}{notice2.text}
+        </div>
+      )}
 
       {/* Incoming assistance requests — always visible, live */}
       <h2 style={{ fontSize: '1.2rem' }}>🙋 Incoming assistance requests</h2>
@@ -186,35 +220,60 @@ export default function FamilyDashboard() {
                 <button className="btn btn-ghost" style={{ minHeight: 44 }} onClick={() => speakRequest(r)}>🔊</button>
               </div>
 
-              {respondTo === r.id ? (
-                <div style={{ marginTop: 10 }}>
-                  <textarea
-                    className="input" rows={2} autoFocus
-                    placeholder="Write a short reply for the patient…"
-                    value={responseText} onChange={(e) => setResponseText(e.target.value)}
-                    style={{ width: '100%', marginBottom: 8 }}
-                  />
-                  <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-                    <button className="btn btn-primary" disabled={busy || !responseText.trim()} onClick={() => respond(r, 'acknowledged', responseText)}>📤 Send reply</button>
-                    <button className="btn btn-ghost" onClick={() => { setRespondTo(null); setResponseText(''); }}>Cancel</button>
-                  </div>
+              {/* Conversation + contextual actions */}
+              {openConversation === r.id ? (
+                <div style={{ marginTop: 10, borderTop: '1px solid var(--line)', paddingTop: 10 }}>
+                  <AssistanceRequestConversation requestId={r.id} />
                 </div>
               ) : (
                 <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: 10 }}>
-                  <button className="btn btn-secondary" style={{ minHeight: 44 }} disabled={busy} onClick={() => { setRespondTo(r.id); setResponseText(''); }}>💬 Respond</button>
+                  <button className="btn btn-secondary" style={{ minHeight: 44 }} onClick={async () => {
+                    try { await migrateLegacyReply(r.id); } catch { /* ignore */ }
+                    setOpenConversation(r.id);
+                  }}>💬 Open conversation</button>
                   {r.status === 'pending' && (
                     <button className="btn btn-secondary" style={{ minHeight: 44 }} disabled={busy} onClick={() => respond(r, 'acknowledged')}>👁 Acknowledge</button>
                   )}
-                  {/* Contextual action — only when this caregiver holds the permission */}
-                  {TYPE_ACTIONS.filter((a) => a.type === r.type && (!a.permission || patient?.permissions?.[a.permission])).map((a) => (
-                    <Link className="btn btn-primary" style={{ minHeight: 44 }} key={a.label} to={a.to(r.patientUid)}>{a.label}</Link>
-                  ))}
+                  {/* Contextual action — booking needs permission (permanent or temporary) */}
+                  {r.type === 'book_appointment' && (patient?.permissions?.book_appointments || tempGranted[r.id]) && (
+                    <button className="btn btn-primary" style={{ minHeight: 44 }} onClick={() => { setBookingFor(r.id); }}>
+                      📅 Book appointment
+                    </button>
+                  )}
+                  {r.type === 'book_appointment' && patient && !patient.permissions?.book_appointments && !tempGranted[r.id] && (
+                    <button
+                      className="btn btn-secondary" style={{ minHeight: 44 }} disabled={busy || permRequested[r.id]}
+                      onClick={async () => {
+                        setBusy(true);
+                        try {
+                          await requestTemporaryPermission(r.id, 'book_appointment');
+                          setPermRequested((s) => ({ ...s, [r.id]: true }));
+                        } catch (e) {
+                          setError(e.code === 'request_already_pending' ? 'A permission request was already sent — waiting for the patient.' : e.message);
+                        }
+                        setBusy(false);
+                      }}
+                    >
+                      {permRequested[r.id] ? '⏳ Permission requested' : '🔑 Request booking permission'}
+                    </button>
+                  )}
                   <button className="btn btn-primary" style={{ minHeight: 44 }} disabled={busy} onClick={() => respond(r, 'completed')}>✅ Mark completed</button>
                 </div>
               )}
-              {r.type === 'book_appointment' && patient && !patient.permissions?.book_appointments && (
+
+              {/* Inline booking form (when permission granted) */}
+              {bookingFor === r.id && (
+                <div style={{ marginTop: 10, borderTop: '1px solid var(--line)', paddingTop: 10 }}>
+                  <InlineBookingForm
+                    requestId={r.id} patientName={r.patientName || patient?.patientName || 'the patient'}
+                    onDone={async (msg) => { setBookingFor(null); setNotice2({ ok: true, text: msg }); await respond(r, 'completed'); }}
+                    onCancel={() => setBookingFor(null)}
+                  />
+                </div>
+              )}
+              {r.type === 'book_appointment' && patient && !patient.permissions?.book_appointments && !tempGranted[r.id] && (
                 <div className="notice" style={{ marginTop: 8, fontSize: '0.9rem' }}>
-                  🔒 You cannot book for {patient.patientName} — they have not granted booking permission.
+                  🔒 Booking needs {patient.patientName}'s permission. Use “🔑 Request booking permission” above — they will be asked to approve it.
                 </div>
               )}
             </div>
@@ -273,6 +332,74 @@ export default function FamilyDashboard() {
       <DemoBanner>
         CareLingo Family Bridge — you only see what each patient has explicitly allowed you to.
       </DemoBanner>
+    </div>
+  );
+}
+
+/** Inline booking form inside an assistance request (temporary/permanent permission). */
+function InlineBookingForm({ requestId, patientName, onDone, onCancel }) {
+  const [date, setDate] = useState('');
+  const [slots, setSlots] = useState(null);
+  const [time, setTime] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+
+  const check = async () => {
+    setErr('');
+    setSlots(null);
+    if (!date) { setErr('Choose a date first.'); return; }
+    setBusy(true);
+    try {
+      const av = await checkAvailability(date);
+      setSlots(av);
+    } catch (e) { setErr(e.message); }
+    setBusy(false);
+  };
+
+  const book = async () => {
+    setBusy(true);
+    setErr('');
+    try {
+      const res = await bookViaRequest(requestId, { date, time, patientName });
+      onDone(`Booked for ${patientName}: ${res.appointment.doctorName || 'doctor'} on ${res.appointment.date} at ${res.appointment.time}. Ref: ${res.appointment.reference}. The patient has been notified.`);
+    } catch (e) {
+      const messages = { slot_taken: 'That slot was just taken — pick another.', permission_denied: 'Permission is missing or expired.', request_closed: 'This request is closed.', no_permission: 'Booking permission is missing or was revoked.' };
+      setErr(messages[e.code] || e.message);
+    }
+    setBusy(false);
+  };
+
+  return (
+    <div>
+      <h4 style={{ margin: '0.2rem 0 0.5rem' }}>📅 Book appointment for {patientName}</h4>
+      {err && <div className="notice" style={{ borderColor: '#fecaca', background: '#fef2f2', color: '#b91c1c', marginBottom: 8 }}>⚠️ {err}</div>}
+      <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end', flexWrap: 'wrap' }}>
+        <div className="field" style={{ marginBottom: 0 }}>
+          <label>Date</label>
+          <input type="date" className="input" min={new Date().toISOString().slice(0, 10)} value={date} onChange={(e) => { setDate(e.target.value); setSlots(null); }} />
+        </div>
+        <button className="btn btn-secondary" style={{ minHeight: 44 }} disabled={busy || !date} onClick={check}>🔍 Check free times</button>
+      </div>
+      {slots?.slotTimes && (
+        <div className="field">
+          <label>Free times on {date}</label>
+          <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(90px,1fr))' }}>
+            {slots.slotTimes.map((t) => (
+              <button key={t} className={`lang-card ${time === t ? 'selected' : ''}`} style={{ padding: '0.7rem 0.3rem', fontSize: '1rem' }} onClick={() => setTime(t)}>{t}</button>
+            ))}
+          </div>
+        </div>
+      )}
+      {slots?.reason === 'clinic_closed' && <div className="notice" style={{ marginTop: 8 }}>🏥 Clinic closed that day. Try another.</div>}
+      {time && (
+        <div>
+          <div className="notice" style={{ margin: '0.5rem 0' }}>
+            <strong>Review:</strong> {patientName} · {date} at {time} · CareLingo Demo Clinic (KL)
+          </div>
+          <button className="btn btn-primary" style={{ minHeight: 48 }} disabled={busy} onClick={book}>✅ Confirm booking</button>
+          <button className="btn btn-ghost" style={{ minHeight: 48 }} onClick={onCancel} disabled={busy}>Cancel</button>
+        </div>
+      )}
     </div>
   );
 }

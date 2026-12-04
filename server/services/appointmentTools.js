@@ -264,33 +264,40 @@ async function bookAppointment({ uid, patientName, date, time, doctorId, notes =
     .get();
   if (!dup.empty) return { ok: false, error: 'duplicate_appointment' };
 
-  await db().runTransaction(async (tx) => {
-    // Re-check the slot inside the transaction
-    const slotQuery = await tx.get(db().collection('appointments')
-      .where('clinicId', '==', DEMO_CLINIC_ID)
-      .where('date', '==', isoDate)
-      .where('time', '==', hhmm)
-      .where('status', '==', 'confirmed'));
-    if (!slotQuery.empty) throw new Error('slot_taken');
-    tx.set(ref, {
-      patientUid: uid,
-      patientName: patientName || null,
-      clinicId: DEMO_CLINIC_ID,
-      doctorId: doctor ? doctor.id : doctorId,
-      doctorName: doctor ? doctor.name : null,
-      department: doctor ? doctor.department : null,
-      date: isoDate,
-      time: hhmm,
-      originalDate: isoDate,
-      originalTime: hhmm,
-      status: 'confirmed',
-      source: 'ai_receptionist',
-      reference: makeReference(),
-      history: [],
-      createdAt: FieldValue.serverTimestamp(),
-      updatedAt: FieldValue.serverTimestamp(),
+  // The transaction re-checks the slot and THROWS 'slot_taken' on contention — catch it
+  // here so callers get { ok:false, error } instead of a 500 (Phase 5 hardening gap).
+  try {
+    await db().runTransaction(async (tx) => {
+      // Re-check the slot inside the transaction
+      const slotQuery = await tx.get(db().collection('appointments')
+        .where('clinicId', '==', DEMO_CLINIC_ID)
+        .where('date', '==', isoDate)
+        .where('time', '==', hhmm)
+        .where('status', '==', 'confirmed'));
+      if (!slotQuery.empty) throw new Error('slot_taken');
+      tx.set(ref, {
+        patientUid: uid,
+        patientName: patientName || null,
+        clinicId: DEMO_CLINIC_ID,
+        doctorId: doctor ? doctor.id : doctorId,
+        doctorName: doctor ? doctor.name : null,
+        department: doctor ? doctor.department : null,
+        date: isoDate,
+        time: hhmm,
+        originalDate: isoDate,
+        originalTime: hhmm,
+        status: 'confirmed',
+        source: 'ai_receptionist',
+        reference: makeReference(),
+        history: [],
+        createdAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      });
     });
-  });
+  } catch (err) {
+    if (err.message === 'slot_taken') return { ok: false, error: 'slot_taken' };
+    throw err; // genuine infrastructure errors still propagate
+  }
 
   const saved = (await ref.get()).data();
   return { ok: true, appointment: { id: ref.id, ...saved } };

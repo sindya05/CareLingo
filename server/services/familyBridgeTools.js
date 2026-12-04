@@ -445,4 +445,390 @@ module.exports = {
   reschedulePatientAppointment, cancelPatientAppointment, getPatientQueueStatus,
   getPatientScannedAppointments, createAssistanceRequest, getAssistanceRequests,
   updateAssistanceRequest,
+  sendMessage, getMessages, markMessagesRead, migrateLegacyReply,
+  grantTemporaryPermission, requestTemporaryPermission, respondPermissionRequest,
+  checkTemporaryPermission, consumeTemporaryPermission, expireRequestPermissions,
+  bookWithTemporaryPermission,
 };
+
+// ---- Two-way conversation threads (messages subcollection per assistance request) ----
+
+const MESSAGE_MAX = 500;
+
+/** Verify the caller participates in the request (patient or authorised recipient). */
+async function assertParticipant(uid, reqData) {
+  if (reqData.patientUid === uid) return 'patient';
+  if (reqData.recipients?.includes(uid)) return 'caregiver';
+  return null;
+}
+
+/** Send a message into a request's thread. Optionally translates for the other side. */
+async function sendMessage({ uid, requestId, text, translateTo, language }) {
+  if (!text || !String(text).trim()) return { ok: false, error: 'empty_message' };
+  const ref = db().collection('assistanceRequests').doc(requestId);
+  const snap = await ref.get();
+  if (!snap.exists) return { ok: false, error: 'not_found' };
+  const reqData = snap.data();
+  const role = await assertParticipant(uid, reqData);
+  if (!role) return { ok: false, error: 'forbidden' };
+  // Completed/cancelled requests are read-only — history is preserved
+  if (['completed', 'cancelled'].includes(reqData.status)) return { ok: false, error: 'request_closed' };
+
+  const senderName = (await getAuth().getUser(uid).catch(() => null))?.displayName || null;
+  const clean = String(text).trim().slice(0, MESSAGE_MAX);
+
+  // Optional AI translation for the recipient (original preserved; graceful fallback)
+  let translation = null;
+  if (translateTo && translateTo !== language) {
+    translation = await translateText(clean, translateTo).catch(() => null);
+  }
+
+  const msgRef = ref.collection('messages').doc();
+  await msgRef.set({
+    senderUid: uid,
+    senderRole: role,
+    senderName,
+    text: clean,
+    translation, // { text, language } or null
+    language: language || null,
+    readBy: [uid],
+    createdAt: FieldValue.serverTimestamp(),
+  });
+
+  // Notify the other participants (preview is generic — no sensitive content in the
+  // notification body; the full text is only visible inside the conversation).
+  const others = role === 'patient'
+    ? (reqData.recipients || [])
+    : [reqData.patientUid];
+  for (const other of others) {
+    await db().collection('notifications').add({
+      recipientUid: other,
+      type: 'family_message',
+      title: 'New message from your family',
+      body: 'Open Family Bridge to read the message.',
+      requestId,
+      messageId: msgRef.id,
+      read: false,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+  }
+  // A message auto-acknowledges a still-pending request
+  if (reqData.status === 'pending') {
+    await ref.update({ status: 'acknowledged', updatedAt: FieldValue.serverTimestamp() });
+  }
+  return { ok: true, id: msgRef.id, translation };
+}
+
+/** Full conversation history (oldest first). Unread count relative to the caller. */
+async function getMessages({ uid, requestId }) {
+  const ref = db().collection('assistanceRequests').doc(requestId);
+  const snap = await ref.get();
+  if (!snap.exists) return { ok: false, error: 'not_found' };
+  const reqData = snap.data();
+  if (!await assertParticipant(uid, reqData)) return { ok: false, error: 'forbidden' };
+
+  const msgs = await ref.collection('messages').orderBy('createdAt', 'asc').get();
+  let unread = 0;
+  const rows = msgs.docs.map((d) => {
+    const m = d.data();
+    const mine = m.senderUid === uid;
+    if (!mine && !m.readBy?.includes(uid)) unread++;
+    return { id: d.id, ...m, mine };
+  });
+  return { ok: true, messages: rows, unread, status: reqData.status };
+}
+
+/** Mark the caller's received messages as read. */
+async function markMessagesRead({ uid, requestId }) {
+  const ref = db().collection('assistanceRequests').doc(requestId);
+  const snap = await ref.get();
+  if (!snap.exists) return { ok: false, error: 'not_found' };
+  const reqData = snap.data();
+  if (!await assertParticipant(uid, reqData)) return { ok: false, error: 'forbidden' };
+  const msgs = await ref.collection('messages').get();
+  const batch = db().batch();
+  let n = 0;
+  for (const d of msgs.docs) {
+    const m = d.data();
+    if (m.senderUid !== uid && !m.readBy?.includes(uid)) {
+      batch.update(d.ref, { readBy: FieldValue.arrayUnion(uid) });
+      n++;
+    }
+  }
+  if (n) await batch.commit();
+  return { ok: true, marked: n };
+}
+
+/** One-time migration: legacy single `response` → first thread message (idempotent). */
+async function migrateLegacyReply({ requestId }) {
+  const ref = db().collection('assistanceRequests').doc(requestId);
+  const snap = await ref.get();
+  if (!snap.exists) return { ok: false, error: 'not_found' };
+  const data = snap.data();
+  if (!data.response) return { ok: true, migrated: false };
+  const existing = await ref.collection('messages')
+    .where('legacy', '==', true).limit(1).get();
+  if (!existing.empty) return { ok: true, migrated: false }; // already migrated — no duplicates
+  const caregiver = data.recipients?.[0] || null;
+  const senderName = caregiver
+    ? (await getAuth().getUser(caregiver).catch(() => null))?.displayName || null
+    : 'Family member';
+  await ref.collection('messages').add({
+    senderUid: caregiver,
+    senderRole: 'caregiver',
+    senderName,
+    text: data.response,
+    translation: null,
+    language: null,
+    readBy: caregiver ? [caregiver] : [],
+    legacy: true, // migrated from the old single-reply field
+    createdAt: data.respondedAt || FieldValue.serverTimestamp(),
+  });
+  return { ok: true, migrated: true };
+}
+
+// ---- Temporary request-scoped permissions ----
+
+const TEMP_PERMISSION_OPS = ['book_appointment', 'reschedule_appointment', 'cancel_appointment', 'view_appointments', 'view_queue', 'view_scanned_appointments'];
+
+/**
+ * Patient grants a temporary, request-scoped permission. Single-use for bookings:
+ * consumed on the first successful authorised booking.
+ */
+async function grantTemporaryPermission({ uid, requestId, caregiverUid, operation, durationHours = 24 }) {
+  if (!TEMP_PERMISSION_OPS.includes(operation)) return { ok: false, error: 'invalid_operation' };
+  const ref = db().collection('assistanceRequests').doc(requestId);
+  const snap = await ref.get();
+  if (!snap.exists) return { ok: false, error: 'not_found' };
+  const reqData = snap.data();
+  if (reqData.patientUid !== uid) return { ok: false, error: 'forbidden' }; // only the patient grants
+  if (!reqData.recipients?.includes(caregiverUid)) return { ok: false, error: 'not_a_recipient' };
+  if (['completed', 'cancelled'].includes(reqData.status)) return { ok: false, error: 'request_closed' };
+  // Active relationship check — a revoked link kills the grant
+  const linkSnap = await db().collection('familyLinks')
+    .where('patientUid', '==', uid).where('caregiverUid', '==', caregiverUid).get();
+  if (!linkSnap.docs.some((d) => d.data().status === 'active')) return { ok: false, error: 'no_active_link' };
+
+  const expiresAt = new Date(Date.now() + durationHours * 3600 * 1000);
+  await ref.collection('temporaryPermissions').doc(caregiverUid + '_' + operation).set({
+    caregiverUid,
+    operation,
+    status: 'active',
+    grantedAt: FieldValue.serverTimestamp(),
+    expiresAt,
+    usedAt: null,
+  });
+  await db().collection('notifications').add({
+    recipientUid: caregiverUid,
+    type: 'permission_granted',
+    title: 'Permission granted',
+    body: `The patient allowed you to ${operation.replace(/_/g, ' ')} for this request.`,
+    requestId,
+    read: false,
+    createdAt: FieldValue.serverTimestamp(),
+  });
+  return { ok: true, expiresAt: expiresAt.toISOString() };
+}
+
+/** Caregiver asks the patient for a temporary permission (anti-spam: one open ask). */
+async function requestTemporaryPermission({ uid, requestId, operation }) {
+  if (!TEMP_PERMISSION_OPS.includes(operation)) return { ok: false, error: 'invalid_operation' };
+  const ref = db().collection('assistanceRequests').doc(requestId);
+  const snap = await ref.get();
+  if (!snap.exists) return { ok: false, error: 'not_found' };
+  const reqData = snap.data();
+  if (!reqData.recipients?.includes(uid)) return { ok: false, error: 'forbidden' };
+  if (['completed', 'cancelled'].includes(reqData.status)) return { ok: false, error: 'request_closed' };
+
+  const existing = await ref.collection('permissionRequests')
+    .where('caregiverUid', '==', uid).where('operation', '==', operation)
+    .where('status', '==', 'pending').limit(1).get();
+  if (!existing.empty) return { ok: false, error: 'request_already_pending' };
+
+  await ref.collection('permissionRequests').add({
+    caregiverUid: uid,
+    operation,
+    status: 'pending',
+    createdAt: FieldValue.serverTimestamp(),
+  });
+  await db().collection('notifications').add({
+    recipientUid: reqData.patientUid,
+    type: 'permission_request',
+    title: 'Permission needed',
+    body: `Your family member needs permission to ${operation.replace(/_/g, ' ')} for this request.`,
+    requestId,
+    read: false,
+    createdAt: FieldValue.serverTimestamp(),
+  });
+  return { ok: true };
+}
+
+/** Patient approves/declines a caregiver's permission request. */
+async function respondPermissionRequest({ uid, requestId, permRequestId, approve }) {
+  const ref = db().collection('assistanceRequests').doc(requestId);
+  const snap = await ref.get();
+  if (!snap.exists) return { ok: false, error: 'not_found' };
+  const reqData = snap.data();
+  if (reqData.patientUid !== uid) return { ok: false, error: 'forbidden' };
+  const prRef = ref.collection('permissionRequests').doc(permRequestId);
+  const prSnap = await prRef.get();
+  if (!prSnap.exists) return { ok: false, error: 'not_found' };
+  const pr = prSnap.data();
+  if (pr.status !== 'pending') return { ok: false, error: 'already_responded' };
+  await prRef.update({
+    status: approve ? 'approved' : 'declined',
+    respondedAt: FieldValue.serverTimestamp(),
+  });
+  if (approve) {
+    const g = await grantTemporaryPermission({
+      uid, requestId, caregiverUid: pr.caregiverUid,
+      operation: pr.operation, durationHours: 24,
+    });
+    if (!g.ok) return g;
+  } else {
+    await db().collection('notifications').add({
+      recipientUid: pr.caregiverUid,
+      type: 'permission_declined',
+      title: 'Permission declined',
+      body: 'The patient did not grant this permission.',
+      requestId,
+      read: false,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+  }
+  return { ok: true, approved: !!approve };
+}
+
+/**
+ * Backend enforcement: does a valid temporary permission exist for this
+ * caregiver + request + operation? Checks expiry, request status, relationship
+ * status and single-use consumption. Returns the permission id when valid.
+ */
+async function checkTemporaryPermission({ caregiverUid, requestId, operation }) {
+  const ref = db().collection('assistanceRequests').doc(requestId);
+  const snap = await ref.get();
+  if (!snap.exists) return { ok: false, error: 'not_found' };
+  const reqData = snap.data();
+  if (!reqData.recipients?.includes(caregiverUid)) return { ok: false, error: 'forbidden' };
+  if (['completed', 'cancelled'].includes(reqData.status)) return { ok: false, error: 'request_closed' };
+
+  const permSnap = await ref.collection('temporaryPermissions').doc(caregiverUid + '_' + operation).get();
+  if (!permSnap.exists) return { ok: false, error: 'no_permission' };
+  const perm = permSnap.data();
+  if (perm.status !== 'active') return { ok: false, error: 'permission_inactive' };
+  if (perm.expiresAt?.toDate && Date.now() > perm.expiresAt.toDate().getTime()) {
+    await permSnap.ref.update({ status: 'expired' });
+    return { ok: false, error: 'permission_expired' };
+  }
+  // The relationship must still be active at use-time
+  const linkSnap = await db().collection('familyLinks')
+    .where('patientUid', '==', reqData.patientUid).where('caregiverUid', '==', caregiverUid).get();
+  if (!linkSnap.docs.some((d) => d.data().status === 'active')) {
+    await permSnap.ref.update({ status: 'revoked' });
+    return { ok: false, error: 'no_active_link' };
+  }
+  return { ok: true, permissionId: permSnap.id, patientUid: reqData.patientUid };
+}
+
+/** Consume a single-use booking permission (transaction-safe, called AFTER a successful booking). */
+async function consumeTemporaryPermission({ requestId, caregiverUid, operation, appointmentId }) {
+  const permRef = db().collection('assistanceRequests')
+    .doc(requestId).collection('temporaryPermissions').doc(caregiverUid + '_' + operation);
+  await db().runTransaction(async (tx) => {
+    const p = await tx.get(permRef);
+    if (!p.exists) throw new Error('no_permission');
+    const data = p.data();
+    if (data.status !== 'active') throw new Error('permission_inactive');
+    if (operation === 'book_appointment') {
+      // single-use: only a booking consumes it
+      tx.update(permRef, { status: 'used', usedAt: FieldValue.serverTimestamp(), appointmentId: appointmentId || null });
+    }
+  });
+  return { ok: true };
+}
+
+/**
+ * Caregiver books for the patient using a temporary request-scoped permission.
+ * Falls back to the permanent permission check when no temporary grant exists.
+ */
+async function bookWithTemporaryPermission({ caregiverUid, requestId, date, time, doctorId, patientName }) {
+  const permCheck = await checkTemporaryPermission({ caregiverUid, requestId, operation: 'book_appointment' });
+  let patientUid, viaTemp = false;
+  if (permCheck.ok) {
+    patientUid = permCheck.patientUid;
+    viaTemp = true;
+  } else {
+    // Fall back to the permanent book_appointments permission
+    const check = await checkCaregiverPermission({ caregiverUid, patientUid: null, permission: null });
+    // resolve patient from the request
+    const reqSnap = await db().collection('assistanceRequests').doc(requestId).get();
+    if (!reqSnap.exists) return { ok: false, error: 'not_found' };
+    patientUid = reqSnap.data().patientUid;
+    const permanent = await checkCaregiverPermission({ caregiverUid, patientUid, permission: 'book_appointments' });
+    if (!permanent.ok) return { ok: false, error: permCheck.error !== 'no_permission' ? permCheck.error : 'permission_denied', permission: 'book_appointments' };
+  }
+  const appointmentTools = require('./appointmentTools');
+  const result = await appointmentTools.bookAppointment({ uid: patientUid, patientName, date, time, doctorId: doctorId || null });
+  if (!result.ok) return result;
+  const dbRef = db().collection('appointments').doc(result.appointment.id);
+  await dbRef.update({
+    createdBy: caregiverUid,
+    bookingSource: 'family_bridge',
+    caregiverUid,
+    assistanceRequestId: requestId,
+  });
+  // Re-fetch so the returned appointment carries the request association
+  result.appointment = { ...result.appointment, ...(await dbRef.get()).data() };
+  await db().collection('familyActivityLogs').add({
+    patientUid, caregiverUid, action: 'book_appointment',
+    appointmentId: result.appointment.id, reference: result.appointment.reference,
+    assistanceRequestId: requestId,
+    viaTemporaryPermission: viaTemp,
+    timestamp: FieldValue.serverTimestamp(),
+  });
+  // Consume the single-use temporary permission after a successful booking
+  if (viaTemp) {
+    await consumeTemporaryPermission({ requestId, caregiverUid, operation: 'book_appointment', appointmentId: result.appointment.id }).catch(() => {});
+    // Post the verified booking details into the conversation thread
+    const st = require('./speechText');
+    await sendMessage({
+      uid: caregiverUid, requestId,
+      text: `Booked: ${result.appointment.doctorName || 'doctor'}, ${st.spokenDate(result.appointment.date, 'en')} at ${result.appointment.time}. Ref ${result.appointment.reference}.`,
+      translateTo: null, language: 'en',
+    }).catch(() => {});
+  }
+  await db().collection('notifications').add({
+    recipientUid: patientUid,
+    type: 'appointment_booked_by_family',
+    title: 'Appointment booked by family',
+    body: `A family member booked an appointment for you on ${date} at ${time}.`,
+    read: false,
+    createdAt: FieldValue.serverTimestamp(),
+  });
+  return { ok: true, appointment: result.appointment, viaTemporaryPermission: viaTemp };
+}
+
+/** Expire/close all temp permissions when a request completes or is cancelled. */
+async function expireRequestPermissions({ requestId }) {
+  const ref = db().collection('assistanceRequests').doc(requestId);
+  const perms = await ref.collection('temporaryPermissions').get();
+  const batch = db().batch();
+  perms.forEach((d) => {
+    if (d.data().status === 'active') batch.update(d.ref, { status: 'expired', expiredAt: FieldValue.serverTimestamp() });
+  });
+  await batch.commit();
+}
+
+/** Simple translation via the existing ILMU chat API (original always preserved). */
+async function translateText(text, targetLanguage) {
+  const { chat } = require('./aiService');
+  const result = await chat({
+    messages: [
+      { role: 'system', content: `You are a translation assistant for healthcare communication. Translate the user's message into ${targetLanguage}. Preserve dates, times, names, appointment references and instructions EXACTLY. Output ONLY the translation — no explanations, no quotes.` },
+      { role: 'user', content: text },
+    ],
+    userId: 'translation',
+  });
+  const t = result.reply || result.text || '';
+  return t && t.trim() ? { text: String(t).trim().slice(0, MESSAGE_MAX), language: targetLanguage } : null;
+}

@@ -12,6 +12,9 @@ function respondError(res, code, message) {
     invitation_invalid: 400, invitation_expired: 400, link_already_exists: 409,
     cannot_link_self: 400, invalid_relationship: 400, invalid_status: 400,
     invalid_type: 400, permission_denied: 403, no_eligible_recipient: 409,
+    empty_message: 400, request_closed: 409, not_a_recipient: 400,
+    invalid_operation: 400, request_already_pending: 409, already_responded: 409,
+    no_permission: 403, permission_inactive: 403, permission_expired: 403,
   };
   return res.status(statusMap[code] || 400).json({ error: message || code, code });
 }
@@ -130,4 +133,68 @@ router.put('/assistance/:id/status', verifyAuth(false), async (req, res) => {
   if (!r.ok) return respondError(res, r.error);
   res.json(r);
 });
+
+// ---- Two-way conversation threads ----
+router.post('/assistance/:id/messages', verifyAuth(false), aiRateLimit, async (req, res) => {
+  const { text, translateTo, language } = req.body || {};
+  const r = await fb.sendMessage({ uid: req.user.uid, requestId: req.params.id, text, translateTo, language });
+  if (!r.ok) return respondError(res, r.error);
+  res.json(r);
+});
+
+router.get('/assistance/:id/messages', verifyAuth(false), async (req, res) => {
+  const r = await fb.getMessages({ uid: req.user.uid, requestId: req.params.id });
+  if (!r.ok) return respondError(res, r.error);
+  res.json(r);
+});
+
+router.put('/assistance/:id/messages/read', verifyAuth(false), async (req, res) => {
+  const r = await fb.markMessagesRead({ uid: req.user.uid, requestId: req.params.id });
+  if (!r.ok) return respondError(res, r.error);
+  res.json(r);
+});
+
+router.post('/assistance/:id/migrate-reply', verifyAuth(false), async (req, res) => {
+  const r = await fb.migrateLegacyReply({ requestId: req.params.id });
+  if (!r.ok) return respondError(res, r.error);
+  res.json(r);
+});
+
+// ---- Temporary request-scoped permissions ----
+router.post('/assistance/:id/permissions', verifyAuth(false), async (req, res) => {
+  const { caregiverUid, operation, durationHours } = req.body || {};
+  const r = await fb.grantTemporaryPermission({ uid: req.user.uid, requestId: req.params.id, caregiverUid, operation, durationHours });
+  if (!r.ok) return respondError(res, r.error);
+  res.json(r);
+});
+
+router.post('/assistance/:id/permissions/request', verifyAuth(false), async (req, res) => {
+  const { operation } = req.body || {};
+  const r = await fb.requestTemporaryPermission({ uid: req.user.uid, requestId: req.params.id, operation });
+  if (!r.ok) return respondError(res, r.error);
+  res.json(r);
+});
+
+router.put('/assistance/:id/permissions/:permRequestId', verifyAuth(false), async (req, res) => {
+  const { approve } = req.body || {};
+  const r = await fb.respondPermissionRequest({ uid: req.user.uid, requestId: req.params.id, permRequestId: req.params.permRequestId, approve: approve === true });
+  if (!r.ok) return respondError(res, r.error);
+  res.json(r);
+});
+
+// Caregiver booking via temporary (or permanent) permission, associated with the request
+router.post('/assistance/:id/book', verifyAuth(false), aiRateLimit, async (req, res) => {
+  const { date, time, doctorId, patientName } = req.body || {};
+  const r = await fb.bookWithTemporaryPermission({ caregiverUid: req.user.uid, requestId: req.params.id, date, time, doctorId, patientName });
+  if (!r.ok) return respondError(res, r.error, r.error);
+  res.json(r);
+});
+
+// Temp-permission status for the caregiver's dashboard (Admin SDK read; the caregiver's
+// own collectionGroup listener is denied by rules, so the UI polls this on render).
+router.get('/assistance/:id/permissions/status', verifyAuth(false), async (req, res) => {
+  const check = await fb.checkTemporaryPermission({ caregiverUid: req.user.uid, requestId: req.params.id, operation: 'book_appointment' });
+  res.json({ granted: check.ok, error: check.error || null });
+});
+
 module.exports = router;

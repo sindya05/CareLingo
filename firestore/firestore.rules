@@ -105,13 +105,39 @@ service cloud.firestore {
     match /assistanceRequests/{reqId} {
       function isPatient() { return isSignedIn() && resource.data.patientUid == request.auth.uid; }
       function isRecipient() { return isSignedIn() && request.auth.uid in resource.data.recipients; }
+      // Parent-doc helpers usable from nested scopes (get() is a single doc read)
+      function parentDoc() { return get(/databases/$(database)/documents/assistanceRequests/$(reqId)).data; }
+      function isNestedPatient() { return isSignedIn() && parentDoc().patientUid == request.auth.uid; }
+      function isNestedRecipient() { return isSignedIn() && request.auth.uid in parentDoc().recipients; }
 
       allow read: if isAdmin() || isPatient() || isRecipient();
       // Only the backend creates/updates assistance requests
       allow write: if false;
+
+      // ---- Conversation thread (backend-authoritative; clients read only) ----
+      match /messages/{msgId} {
+        allow read: if isAdmin() || isNestedPatient() || isNestedRecipient();
+        allow write: if false; // messages are written exclusively by the backend
+      }
+      // ---- Caregiver permission requests ----
+      match /permissionRequests/{prId} {
+        allow read: if isAdmin() || isNestedPatient() || isNestedRecipient();
+        allow write: if false;
+      }
     }
 
-    // ---------- familyActivityLogs (audit trail) ----------
+    // ---------- temporary request-scoped permissions ----------
+    // Top-level path match (NOT nested): the parent assistanceRequests match's read rule
+    // uses parent-document fields which cannot be proven for collectionGroup list queries
+    // — a nested match would inherit that and deny all group queries.
+    // The doc is self-describing (caregiverUid + path); backend does full enforcement.
+    match /assistanceRequests/{reqId}/temporaryPermissions/{permId} {
+      allow read: if isAdmin()
+        || (isSignedIn() && resource.data.caregiverUid == request.auth.uid);
+      allow write: if false; // granted/expired/revoked only through the backend
+    }
+
+        // ---------- familyActivityLogs (audit trail) ----------
     match /familyActivityLogs/{logId} {
       allow read, write: if false; // backend only
     }

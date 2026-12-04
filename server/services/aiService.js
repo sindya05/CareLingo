@@ -89,7 +89,7 @@ async function chat({ messages, userId }) {
     'check_queue', 'check_in', 'patients_ahead', 'check_appointments', 'get_clinics', 'get_doctors',
     'check_availability', 'find_department', 'navigate_pharmacy', 'navigate_consultation',
     'navigate_counter', 'navigate_toilets', 'navigate_lifts', 'navigate_waiting',
-    'scan_card', 'read_scanned_appointment', 'get_scanned_appointments', 'next_hospital_appointment', 'remind_scanned_appointment', 'family_assistance', 'get_family_members', 'human_assistance', 'change_language',
+    'scan_card', 'read_scanned_appointment', 'get_scanned_appointments', 'next_hospital_appointment', 'remind_scanned_appointment', 'family_assistance', 'get_family_members', 'read_family_replies', 'send_family_message', 'grant_family_permission', 'human_assistance', 'change_language',
     'update_profile', 'repeat', 'navigate_route', 'smalltalk', 'unclear',
   ]);
   return {
@@ -103,6 +103,9 @@ async function chat({ messages, userId }) {
       destination: parsed?.entities?.destination || null,
       language: ['en', 'ms', 'ta', 'zh'].includes(parsed?.entities?.language) ? parsed.entities.language : null,
       assistanceType: ['book_appointment', 'understand_card', 'manage_visit', 'transportation', 'contact_me'].includes(parsed?.entities?.assistanceType) ? parsed.entities.assistanceType : null,
+      recipientName: typeof parsed?.entities?.recipientName === 'string' ? parsed.entities.recipientName.slice(0, 60) : null,
+      messageText: typeof parsed?.entities?.messageText === 'string' ? parsed.entities.messageText.slice(0, 400) : null,
+      permissionOperation: ['book_appointment', 'reschedule_appointment', 'cancel_appointment'].includes(parsed?.entities?.permissionOperation) ? parsed.entities.permissionOperation : null,
       confirm: parsed?.entities?.confirm === true || parsed?.entities?.confirm === 'true',
     },
     missing: Array.isArray(parsed.missing) ? parsed.missing.slice(0, 5).map(String) : [],
@@ -184,6 +187,9 @@ OUTPUT FORMAT — always a single JSON object, no markdown:
     "destination": "<pharmacy|consultation|counter|toilets|lifts|waiting|null>",
     "language": "<en|ms|ta|zh|null>",
     "assistanceType": "<book_appointment|understand_card|manage_visit|transportation|contact_me|null>",
+    "recipientName": "<family member name if mentioned, e.g. 'brother', 'daughter', else null>",
+    "messageText": "<message text to send to family, else null>",
+    "permissionOperation": "<book_appointment|reschedule_appointment|cancel_appointment|null>",
     "confirm": "<true only when the patient explicitly confirms a pending proposal, else null>"
   },
   "missing": ["<what is still needed for the intent, e.g. date, time>"],
@@ -201,6 +207,14 @@ RULES:
   understanding a card, or to be contacted), intent=family_assistance and set
   assistanceType to the closest match (or null). Never promise the family has been
   informed yourself — the backend sends the request and the result confirms it.
+- "Read my family's reply/latest reply" → intent=read_family_replies.
+- "Tell my brother that Monday morning is fine" / "Tell my daughter X" →
+  intent=send_family_message with recipientName (e.g. "brother") and messageText (the
+  message to send). The backend sends it; you never claim it was sent yourself.
+- "Allow my brother to book" / "give my daughter permission" → intent=grant_family_permission
+  with recipientName and permissionOperation. The backend will ask the patient to confirm
+  before granting — never grant silently.
+- "Has my family booked my appointment?" → intent=read_family_replies.
 OUTPUT RULES: Reply with ONLY the raw JSON object. No markdown, no code fences, no text
 before or after the JSON.
 `;

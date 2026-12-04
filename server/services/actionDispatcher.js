@@ -222,9 +222,73 @@ async function dispatch({ uid, patientName, intent, entities, confirm }) {
       return {
         action: 'family_assistance_sent',
         assistanceType: type,
+        requestId: r.id,
         familyCount: names.length,
         familyNames: names.slice(0, 3),
       };
+    }
+
+    case 'read_family_replies': {
+      // Read the latest caregiver replies across the patient's active requests
+      const requests = await fb.getAssistanceRequests({ uid, role: 'patient' });
+      const active = requests.filter((r) => !['completed', 'cancelled'].includes(r.status));
+      const withReplies = [];
+      for (const r of active) {
+        const m = await fb.getMessages({ uid, requestId: r.id }).catch(() => null);
+        if (m?.ok) {
+          const last = [...m.messages].reverse().find((x) => !x.mine);
+          if (last) withReplies.push({ requestId: r.id, type: r.type, from: last.senderName || 'Family', text: last.text, unread: m.unread });
+        }
+      }
+      return { action: 'family_replies', replies: withReplies.slice(0, 3) };
+    }
+
+    case 'send_family_message': {
+      // "Tell my brother that Monday morning is fine" — entities.recipientName + message
+      const requests = await fb.getAssistanceRequests({ uid, role: 'patient' });
+      const active = requests.filter((r) => !['completed', 'cancelled'].includes(r.status));
+      const want = String(entities?.recipientName || '').toLowerCase();
+      let target = null;
+      for (const r of active) {
+        const m = await fb.getMessages({ uid, requestId: r.id }).catch(() => null);
+        if (!m?.ok) continue;
+        // match by recipient name mentioned in the thread or request
+        const names = (m.messages || []).map((x) => (x.senderName || '').toLowerCase());
+        const related = want ? (r.patientName || '').toLowerCase().includes(want) || names.some((n) => n.includes(want)) : true;
+        if (related) { target = r; break; }
+      }
+      if (!target) {
+        target = active[0] || null;
+        if (!target) return { action: 'error', code: 'no_active_request' };
+      }
+      const text = entities?.messageText ? String(entities.messageText).slice(0, 400) : null;
+      if (!text) return { action: 'error', code: 'missing_message' };
+      const sent = await fb.sendMessage({ uid, requestId: target.id, text, language: entities?.language || null });
+      if (!sent.ok) return { action: 'error', code: sent.error };
+      return { action: 'family_message_sent', requestId: target.id, preview: text.slice(0, 80) };
+    }
+
+    case 'grant_family_permission': {
+      // "Allow my brother to book this appointment for me" — needs explicit confirmation;
+      // the dispatcher only executes when confirm=true (nonce flow protects the grant).
+      const requests = await fb.getAssistanceRequests({ uid, role: 'patient' });
+      const active = requests.filter((r) => !['completed', 'cancelled'].includes(r.status));
+      if (active.length === 0) return { action: 'error', code: 'no_active_request' };
+      const want = String(entities?.recipientName || '').toLowerCase();
+      let target = active[0];
+      if (want) {
+        for (const r of active) {
+          if ((r.patientName || '').toLowerCase().includes(want)) { target = r; break; }
+        }
+      }
+      const operation = ['book_appointment', 'reschedule_appointment', 'cancel_appointment', 'view_appointments', 'view_queue', 'view_scanned_appointments'].includes(entities?.permissionOperation)
+        ? entities.permissionOperation : 'book_appointment';
+      if (!confirm) {
+        return { action: 'confirm_grant_permission', requestId: target.id, operation, recipient: want || target.patientName || 'family member' };
+      }
+      const g = await fb.grantTemporaryPermission({ uid, requestId: target.id, caregiverUid: target.recipients?.[0], operation });
+      if (!g.ok) return { action: 'error', code: g.error };
+      return { action: 'family_permission_granted', operation, requestId: target.id };
     }
 
     default:

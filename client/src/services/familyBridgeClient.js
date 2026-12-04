@@ -79,6 +79,66 @@ export async function respondToAssistanceRequest(id, response, role = 'caregiver
   });
 }
 
+// ---- Two-way conversation ----
+export async function sendMessage(requestId, text, translateTo, language) {
+  return authedFetch(`/api/family/assistance/${encodeURIComponent(requestId)}/messages`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text, translateTo, language }),
+  });
+}
+
+export async function getMessages(requestId) {
+  return authedFetch(`/api/family/assistance/${encodeURIComponent(requestId)}/messages`);
+}
+
+export async function markMessagesRead(requestId) {
+  return authedFetch(`/api/family/assistance/${encodeURIComponent(requestId)}/messages/read`, { method: 'PUT' });
+}
+
+export async function migrateLegacyReply(requestId) {
+  return authedFetch(`/api/family/assistance/${encodeURIComponent(requestId)}/migrate-reply`, { method: 'POST' });
+}
+
+// ---- Temporary request-scoped permissions ----
+export async function grantTemporaryPermission(requestId, caregiverUid, operation, durationHours) {
+  return authedFetch(`/api/family/assistance/${encodeURIComponent(requestId)}/permissions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ caregiverUid, operation, durationHours }),
+  });
+}
+
+export async function requestTemporaryPermission(requestId, operation) {
+  return authedFetch(`/api/family/assistance/${encodeURIComponent(requestId)}/permissions/request`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ operation }),
+  });
+}
+
+export async function respondPermissionRequest(requestId, permRequestId, approve) {
+  return authedFetch(`/api/family/assistance/${encodeURIComponent(requestId)}/permissions/${encodeURIComponent(permRequestId)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ approve }),
+  });
+}
+
+/** Caregiver books for the patient under the request's temporary/permanent permission. */
+export async function bookViaRequest(requestId, { date, time, doctorId, patientName }) {
+  return authedFetch(`/api/family/assistance/${encodeURIComponent(requestId)}/book`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ date, time, doctorId, patientName }),
+  });
+}
+
+/** Backend-checked temporary booking-permission status for this request. */
+export async function checkTempPermission(requestId) {
+  return authedFetch(`/api/family/assistance/${encodeURIComponent(requestId)}/permissions/status`);
+}
+
 // ---------- Caregiver side ----------
 export async function checkAvailability(date) {
   return authedFetch(`/api/family/availability?date=${encodeURIComponent(date)}`);

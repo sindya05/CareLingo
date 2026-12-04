@@ -514,6 +514,8 @@ router.post('/receptionist', verifyAuth(false), aiRateLimit, async (req, res) =>
     const factActions = new Set([      'confirm_booking', 'booking_confirmed', 'cancel_done', 'reschedule_done',
       'slot_taken', 'queue_status', 'checked_in', 'scanned_read', 'scanned_list',
       'confirm_cancel', 'confirm_reschedule', 'confirm_reschedule_pending', 'error',
+      'family_replies', 'family_message_sent', 'confirm_grant_permission', 'family_permission_granted',
+      'family_list', 'family_assistance_sent',
     ]);
     let usedTemplate = false;
     if (actionResult && factActions.has(actionResult.action)) {
@@ -574,6 +576,30 @@ router.post('/receptionist', verifyAuth(false), aiRateLimit, async (req, res) =>
           usedTemplate = true;
           break;
         }
+        case 'family_replies': {
+          if (!a.replies?.length) {
+            finalReply = 'Your family has not replied to any requests yet.';
+          } else {
+            const r0 = a.replies[0];
+            finalReply = `Your family replied about "${r0.type.replace(/_/g, ' ')}": "${r0.text}". `
+              + (a.replies.length > 1 ? `You have ${a.replies.length} requests with replies. ` : '')
+              + 'Open Family Bridge to read the full conversation.';
+          }
+          usedTemplate = true;
+          break;
+        }
+        case 'family_message_sent':
+          finalReply = `Your message has been sent to your family: "${a.preview}". They will be notified.`;
+          usedTemplate = true;
+          break;
+        case 'confirm_grant_permission':
+          finalReply = `Shall I allow ${a.recipient} to ${a.operation.replace(/_/g, ' ')} for this request? Say yes to grant it, or no to keep it as is.`;
+          usedTemplate = true;
+          break;
+        case 'family_permission_granted':
+          finalReply = `Done — your family member can now ${a.operation.replace(/_/g, ' ')} for this request. They have been notified.`;
+          usedTemplate = true;
+          break;
         case 'error': {
           // Honest, deterministic failure messages — the LLM must never soften an
           // unexecuted operation into a promise ("let me check…").
@@ -590,7 +616,7 @@ router.post('/receptionist', verifyAuth(false), aiRateLimit, async (req, res) =>
         default:
           break;
       }
-      if (usedTemplate && a.action !== 'confirm_booking' && a.action !== 'confirm_reschedule' && a.action !== 'error') {
+      if (usedTemplate && !['confirm_booking', 'confirm_reschedule', 'error', 'family_replies', 'family_message_sent', 'confirm_grant_permission', 'family_permission_granted', 'family_list', 'family_assistance_sent'].includes(a.action)) {
         // Append the conversational first-turn reply when it adds warmth and doesn't
         // conflict with facts (e.g. "Certainly!" from the model).
         if (reply && reply.length < 160 && !/\d{1,2}[:.]?\d{0,2}\s*(AM|PM|மணி|点)/i.test(reply)) {

@@ -54,7 +54,19 @@ const weekdayFrom = (offsetDays) => {
   console.log('account ready ✓');
 
   const tools = require(path.join(__dirname, '..', 'services', 'appointmentTools'));
-  const day1 = weekdayFrom(10), day2 = weekdayFrom(14);
+  // Find genuinely free dates dynamically — seeded demo data occupies many fixed dates,
+  // so hardcoding offsets collides. Returns the first available date from offsetStart.
+  const findFree = async (offsetStart) => {
+    for (let off = offsetStart; off <= offsetStart + 30; off++) {
+      const d = weekdayFrom(off);
+      const av = await tools.checkAppointmentAvailability({ date: d, time: '10:00' }).catch(() => null);
+      if (av?.available) return d;
+    }
+    return null;
+  };
+  const day1 = await findFree(10);
+  const day2 = await findFree(20); // day3/day2 also searched to avoid collisions
+  const day3 = await findFree(24);
 
   try {
     // --- Scenario 1: the EXACT reported utterance, no appointment exists ---
@@ -116,6 +128,10 @@ const weekdayFrom = (offsetDays) => {
     // Single upcoming appointment + occupied replacement slot → taken + alternatives.
     // Clear ALL of the patient's appointments first so exactly ONE remains, then find two
     // genuinely free slots: slotA for the patient, slotB occupied by a blocker.
+    // Purge any stale blocker bookings from previous runs first (any uid).
+    const staleBlockers = await adb.collection('appointments').where('patientName', '==', 'Blocker').get();
+    for (const d of staleBlockers.docs) await d.ref.delete();
+    await pause(1500); // Firestore query consistency lag after bulk deletes
     const apptsNow = await adb.collection('appointments').where('patientUid', '==', uid).get();
     for (const d of apptsNow.docs) await d.ref.delete();
     await pause(600);
@@ -123,12 +139,20 @@ const weekdayFrom = (offsetDays) => {
     for (let off = 22; off <= 45 && !(slotA && slotB); off++) {
       const d = weekdayFrom(off);
       const av = await tools.checkAppointmentAvailability({ date: d, time: '10:00' }).catch(() => null);
-      if (av?.available) {
-        if (!slotA) slotA = d;
-        else if (!slotB) slotB = d;
+      if (!av?.available) continue;
+      // availability is per-doctor but the booking transaction blocks the whole slot —
+      // verify with a real throwaway booking attempt before committing to this date.
+      if (!slotA) {
+        const probe = await tools.bookAppointment({ uid: 'probe-' + uid, patientName: 'Probe', date: d, time: '10:00' }).catch((e) => ({ ok: false, error: e.message }));
+        if (probe.ok) {
+          await adb.collection('appointments').doc(probe.appointment.id).delete();
+          slotA = d;
+        }
+        await pause(700);
+      } else if (!slotB) {
+        slotB = d;
       }
-    }
-    check('found two free slots for conflict setup', !!slotA && !!slotB, `${slotA}/${slotB}`);
+    }    check('found two free slots for conflict setup', !!slotA && !!slotB, `${slotA}/${slotB}`);
     const b3 = await tools.bookAppointment({ uid, patientName: 'Agentic Test', date: slotA, time: '10:00' }).catch((e) => ({ ok: false, error: e.message }));
     check('single-appointment setup', b3.ok === true, JSON.stringify(b3.error || ''));
     // Occupy slotB with a blocker so the AI's move attempt is taken
