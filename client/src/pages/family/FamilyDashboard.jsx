@@ -220,46 +220,62 @@ export default function FamilyDashboard() {
                 <button className="btn btn-ghost" style={{ minHeight: 44 }} onClick={() => speakRequest(r)}>🔊</button>
               </div>
 
-              {/* Conversation + contextual actions */}
-              {openConversation === r.id ? (
-                <div style={{ marginTop: 10, borderTop: '1px solid var(--line)', paddingTop: 10 }}>
-                  <AssistanceRequestConversation requestId={r.id} />
-                </div>
-              ) : (
-                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: 10 }}>
-                  <button className="btn btn-secondary" style={{ minHeight: 44 }} onClick={async () => {
-                    try { await migrateLegacyReply(r.id); } catch { /* ignore */ }
-                    setOpenConversation(r.id);
-                  }}>💬 Open conversation</button>
-                  {r.status === 'pending' && (
-                    <button className="btn btn-secondary" style={{ minHeight: 44 }} disabled={busy} onClick={() => respond(r, 'acknowledged')}>👁 Acknowledge</button>
-                  )}
-                  {/* Contextual action — booking needs permission (permanent or temporary) */}
-                  {r.type === 'book_appointment' && (patient?.permissions?.book_appointments || tempGranted[r.id]) && (
-                    <button className="btn btn-primary" style={{ minHeight: 44 }} onClick={() => { setBookingFor(r.id); }}>
-                      📅 Book appointment
-                    </button>
-                  )}
-                  {r.type === 'book_appointment' && patient && !patient.permissions?.book_appointments && !tempGranted[r.id] && (
-                    <button
-                      className="btn btn-secondary" style={{ minHeight: 44 }} disabled={busy || permRequested[r.id]}
-                      onClick={async () => {
-                        setBusy(true);
-                        try {
-                          await requestTemporaryPermission(r.id, 'book_appointment');
-                          setPermRequested((s) => ({ ...s, [r.id]: true }));
-                        } catch (e) {
-                          setError(e.code === 'request_already_pending' ? 'A permission request was already sent — waiting for the patient.' : e.message);
-                        }
-                        setBusy(false);
-                      }}
-                    >
-                      {permRequested[r.id] ? '⏳ Permission requested' : '🔑 Request booking permission'}
-                    </button>
-                  )}
-                  <button className="btn btn-primary" style={{ minHeight: 44 }} disabled={busy} onClick={() => respond(r, 'completed')}>✅ Mark completed</button>
+              {/* Contextual controls — ALWAYS visible regardless of conversation state */}
+              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: 10 }}>
+                <button
+                  className="btn btn-secondary" style={{ minHeight: 44 }}
+                  onClick={async () => {
+                    if (openConversation !== r.id) { try { await migrateLegacyReply(r.id); } catch { /* ignore */ } }
+                    setOpenConversation(openConversation === r.id ? null : r.id);
+                  }}
+                >
+                  {openConversation === r.id ? '🔼 Close conversation' : '💬 Open conversation'}
+                </button>
+                {r.status === 'pending' && (
+                  <button className="btn btn-secondary" style={{ minHeight: 44 }} disabled={busy} onClick={() => respond(r, 'acknowledged')}>👁 Acknowledge</button>
+                )}
+                {/* Booking — needs permanent or temporary permission */}
+                {r.type === 'book_appointment' && (patient?.permissions?.book_appointments || tempGranted[r.id]) && (
+                  <button className="btn btn-primary" style={{ minHeight: 44 }} onClick={() => { setBookingFor(bookingFor === r.id ? null : r.id); }}>
+                    {bookingFor === r.id ? '✖ Cancel booking form' : '📅 Book appointment'}
+                  </button>
+                )}
+                {r.type === 'book_appointment' && patient && !patient.permissions?.book_appointments && !tempGranted[r.id] && (
+                  <button
+                    className="btn btn-secondary" style={{ minHeight: 44 }} disabled={busy || permRequested[r.id]}
+                    onClick={async () => {
+                      setBusy(true);
+                      try {
+                        await requestTemporaryPermission(r.id, 'book_appointment');
+                        setPermRequested((s) => ({ ...s, [r.id]: true }));
+                      } catch (e) {
+                        setError(e.code === 'request_already_pending' ? 'A permission request was already sent — waiting for the patient.' : e.message);
+                      }
+                      setBusy(false);
+                    }}
+                  >
+                    {permRequested[r.id] ? '⏳ Permission requested — waiting for reply' : '🔑 Request booking permission'}
+                  </button>
+                )}
+                <button className="btn btn-primary" style={{ minHeight: 44 }} disabled={busy} onClick={() => respond(r, 'completed')}>✅ Mark completed</button>
+              </div>
+
+              {/* Permission warning — visible in both states */}
+              {r.type === 'book_appointment' && patient && !patient.permissions?.book_appointments && !tempGranted[r.id] && (
+                <div className="notice" style={{ marginTop: 8, fontSize: '0.9rem' }}>
+                  🔒 Booking needs {patient.patientName}'s permission. Use “🔑 Request booking permission”{openConversation === r.id ? ' below the conversation' : ' above'} — they will be asked to approve it.
                 </div>
               )}
+
+              {/* Conversation — collapsible; draft is preserved because the conversation
+                  component stays mounted (hidden with CSS, not unmounted) */}
+              <div style={{ marginTop: 10, display: openConversation === r.id ? 'block' : 'none', borderTop: openConversation === r.id ? '1px solid var(--line)' : 'none', paddingTop: openConversation === r.id ? 10 : 0 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                  <h4 style={{ margin: 0 }}>💬 Conversation with {r.patientName || patient?.patientName || 'the patient'}</h4>
+                  <button className="btn btn-ghost" style={{ minHeight: 40 }} onClick={() => setOpenConversation(null)}>🔼 Close conversation</button>
+                </div>
+                <AssistanceRequestConversation requestId={r.id} />
+              </div>
 
               {/* Inline booking form (when permission granted) */}
               {bookingFor === r.id && (
@@ -269,11 +285,6 @@ export default function FamilyDashboard() {
                     onDone={async (msg) => { setBookingFor(null); setNotice2({ ok: true, text: msg }); await respond(r, 'completed'); }}
                     onCancel={() => setBookingFor(null)}
                   />
-                </div>
-              )}
-              {r.type === 'book_appointment' && patient && !patient.permissions?.book_appointments && !tempGranted[r.id] && (
-                <div className="notice" style={{ marginTop: 8, fontSize: '0.9rem' }}>
-                  🔒 Booking needs {patient.patientName}'s permission. Use “🔑 Request booking permission” above — they will be asked to approve it.
                 </div>
               )}
             </div>
