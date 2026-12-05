@@ -42,7 +42,7 @@ export default function PatientHome() {
       )}
 
       <h2 style={{ fontSize: '1.25rem' }}>What would you like to do?</h2>
-      <div className="grid grid-4" style={{ marginBottom: '2rem' }}>
+      <div className="grid grid-features" style={{ marginBottom: '2rem' }}>
         {shortcuts.map((s) => (
           <Link key={s.to} to={s.to} className="shortcut">
             <span className="sc-icon" aria-hidden="true"><Icon name={s.icon} size={32} /></span>

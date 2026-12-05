@@ -322,7 +322,7 @@ export default function FamilyDashboard() {
       </div>
 
       <h2 style={{ fontSize: '1.2rem' }}>Quick actions</h2>
-      <div className="grid grid-4">
+      <div className="grid grid-features">
         <Link className="shortcut" to="/family/patients"><span className="sc-icon">👴</span>Patients</Link>
         <Link className="shortcut" to="/family/appointments"><span className="sc-icon">📅</span>Appointments</Link>
         <Link className="shortcut" to="/family/notifications"><span className="sc-icon">🔔</span>Notifications{unread > 0 ? ` (${unread})` : ''}</Link>
