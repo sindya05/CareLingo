@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import Logo from '../../components/Logo';
+import PasswordInput from '../../components/PasswordInput';
+import DecorativeBackground from '../../components/DecorativeBackground';
 
 /** Separate secure login for clinic administrators. Accounts are provisioned
     server-side only (server/scripts/createAdmin.js) — never self-registered. */
@@ -28,6 +30,7 @@ export default function AdminLogin() {
 
   return (
     <div className="page" style={{ maxWidth: 440 }}>
+      <DecorativeBackground />
       <div style={{ textAlign: 'center', marginBottom: '1.4rem' }}>
         <Logo size={56} />
         <h1 style={{ marginTop: '0.8rem' }}>Administrator Login</h1>
@@ -41,7 +44,12 @@ export default function AdminLogin() {
         </div>
         <div className="field">
           <label htmlFor="apass">Password</label>
-          <input id="apass" className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
+          <PasswordInput
+            id="apass"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            autoComplete="current-password"
+          />
         </div>
         {error && <p style={{ color: 'var(--danger)', fontWeight: 600 }} role="alert">{error}</p>}
         <button className="btn btn-primary btn-lg" style={{ width: '100%' }} disabled={busy}>
