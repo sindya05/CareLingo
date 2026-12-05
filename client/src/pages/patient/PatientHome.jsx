@@ -1,16 +1,17 @@
 import { Link } from 'react-router-dom';
 import Receptionist from '../../components/Receptionist';
+import Icon from '../../components/Icon';
 import { useApp } from '../../context/AppContext';
 import { useAuth } from '../../context/AuthContext';
 
 const shortcuts = [
-  { to: '/app/receptionist', icon: '🎙️', label: 'Talk to AI' },
-  { to: '/app/book', icon: '📅', label: 'Book Appointment' },
-  { to: '/app/queue', icon: '🔢', label: 'My Queue' },
-  { to: '/app/scan', icon: '🎫', label: 'Scan Card' },
-  { to: '/app/navigator', icon: '🧭', label: 'Hospital Navigation' },
-  { to: '/app/family', icon: '👨‍👩‍👧', label: 'Family Bridge' },
-  { to: '/app/help', icon: '🙋', label: 'Human Assistance' },
+  { to: '/app/receptionist', icon: 'mic', label: 'Talk to AI' },
+  { to: '/app/book', icon: 'calendar', label: 'Book Appointment' },
+  { to: '/app/queue', icon: 'queue', label: 'My Queue' },
+  { to: '/app/scan', icon: 'scan', label: 'Scan Card' },
+  { to: '/app/navigator', icon: 'compass', label: 'Hospital Navigation' },
+  { to: '/app/family', icon: 'family', label: 'Family Bridge' },
+  { to: '/app/help', icon: 'help', label: 'Human Assistance' },
 ];
 
 export default function PatientHome() {
@@ -44,7 +45,7 @@ export default function PatientHome() {
       <div className="grid grid-4" style={{ marginBottom: '2rem' }}>
         {shortcuts.map((s) => (
           <Link key={s.to} to={s.to} className="shortcut">
-            <span className="sc-icon" aria-hidden="true">{s.icon}</span>
+            <span className="sc-icon" aria-hidden="true"><Icon name={s.icon} size={32} /></span>
             {s.label}
           </Link>
         ))}
