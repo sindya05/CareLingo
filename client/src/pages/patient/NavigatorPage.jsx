@@ -184,7 +184,7 @@ export default function NavigatorPage() {
                 );
               })}
               <button className="btn btn-secondary" onClick={() => alert('Demo: spoken navigation with repeat/slow-down arrives in Phase 4.')}>🔁 Repeat instructions (voice)</button>
-              <button className="btn btn-danger" onClick={() => alert('Demo: this will alert clinic staff to assist you (Phase 5+).')}>🙋 I am lost — request staff help</button>
+              <button className="btn btn-danger" onClick={() => { window.location.hash = '#/app/help'; }}>🙋 I am lost — get human help</button>
             </div>
           )}
           {dest && route.length === 1 && (

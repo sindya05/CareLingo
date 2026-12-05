@@ -449,6 +449,7 @@ module.exports = {
   grantTemporaryPermission, requestTemporaryPermission, respondPermissionRequest,
   checkTemporaryPermission, consumeTemporaryPermission, expireRequestPermissions,
   bookWithTemporaryPermission,
+  translateText,
 };
 
 // ---- Two-way conversation threads (messages subcollection per assistance request) ----

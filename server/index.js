@@ -1,12 +1,16 @@
 const express = require('express');
 const cors = require('cors');
+// Load server/.env first, then the repo-root .env (AI keys live there) — later calls
+// never overwrite existing values, so server-local settings win.
 require('dotenv').config();
+require('dotenv').config({ path: require('path').resolve(__dirname, '../.env') });
 
 const { initAdmin, verifyAuth } = require('./firebaseAdmin');
 const aiRoutes = require('./routes/ai');
 const speechRoutes = require('./routes/speech');
 const scannerRoutes = require('./routes/scanner');
 const familyBridgeRoutes = require('./routes/familyBridge');
+const clinicAssistanceRoutes = require('./routes/clinicAssistance');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -78,6 +82,9 @@ app.use('/api/scanner', (req, res, next) => {
 
 // Family Bridge endpoints
 app.use('/api/family', familyBridgeRoutes);
+
+// Clinic Human Assistance endpoints (live staff chat, callbacks, availability)
+app.use('/api/clinic-assistance', clinicAssistanceRoutes);
 
 // Example of a generic protected endpoint for later phases
 app.get('/api/protected/ping', verifyAuth(false), (req, res) => {

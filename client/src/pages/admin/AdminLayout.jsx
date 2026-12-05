@@ -9,6 +9,7 @@ const NAV = [
   { to: '/admin/doctors', icon: '👩‍⚕️', label: 'Doctors' },
   { to: '/admin/appointments', icon: '📅', label: 'Appointments' },
   { to: '/admin/queue', icon: '🔢', label: 'Queue' },
+  { to: '/admin/human-assistance', icon: '🙋', label: 'Human Assistance' },
   { to: '/admin/schedules', icon: '🗓️', label: 'Schedules' },
   { to: '/admin/maps', icon: '🗺️', label: 'Hospital Map' },
   { to: '/admin/reports', icon: '📈', label: 'Reports' },

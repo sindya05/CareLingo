@@ -11,6 +11,7 @@
  */
 const tools = require('./appointmentTools');
 const fb = require('./familyBridgeTools');
+const clinicTools = require('./clinicAssistanceTools');
 const { DEMO_CLINIC_ID } = tools;
 
 const DEMO_CLINIC_NAME = 'CareLingo Demo Clinic (KL)';
@@ -204,6 +205,12 @@ async function dispatch({ uid, patientName, intent, entities, confirm }) {
       return { action: 'queue_status', queue: await tools.getPatientsAhead({ uid }) };
 
     // ---- Family Bridge (patient voice interface) ----
+    case 'request_human_handover': {
+      const clinic = await clinicTools.getClinicContactSettings();
+      const avail = await clinicTools.getStaffAvailabilitySummary();
+      return { action: 'human_handover', clinicName: clinic.clinicName, phone: clinic.phone, hours: clinic.hours, staffAvailable: avail.available };
+    }
+
     case 'get_family_members': {
       const links = await fb.getFamilyLinksForPatient({ uid });
       const active = links.filter((l) => l.status === 'active');

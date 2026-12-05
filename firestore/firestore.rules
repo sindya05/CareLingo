@@ -137,7 +137,53 @@ service cloud.firestore {
       allow write: if false; // granted/expired/revoked only through the backend
     }
 
-        // ---------- familyActivityLogs (audit trail) ----------
+    // ---------- Clinic Human Assistance (separate from Family Bridge) ----------
+    match /clinicAssistanceRequests/{reqId} {
+      // Patient ownership / staff admin claim checked on the request doc itself;
+      // nested reads use the parent doc via get() — single-doc reads only (no list).
+      function reqData() { return get(/databases/$(database)/documents/clinicAssistanceRequests/$(reqId)).data; }
+      function isReqPatient() { return isSignedIn() && reqData().patientUid == request.auth.uid; }
+      function isReqStaff() { return isSignedIn() && request.auth.token.admin == true; }
+
+      allow read: if isAdmin() || (isSignedIn() && (resource.data.patientUid == request.auth.uid || request.auth.token.admin == true));
+      allow write: if false; // lifecycle is backend-only
+
+      match /messages/{msgId} {
+        allow read: if isAdmin() || (isSignedIn() && (resource.data.patientUid == request.auth.uid || request.auth.token.admin == true));
+        allow write: if false;
+      }
+      match /temporaryPermissions/{permId} {
+        allow read: if isAdmin() || (isSignedIn() && (resource.data.patientUid == request.auth.uid || request.auth.token.admin == true));
+        allow write: if false;
+      }
+      match /audit/{auditId} {
+        allow read: if isAdmin();
+        allow write: if false;
+      }
+    }
+
+    // Staff availability — signed-in read (status only), backend write
+    match /staffAvailability/{uid} {
+      allow read: if isSignedIn();
+      allow write: if false;
+    }
+
+    // Clinic contact settings — public read, backend write
+    match /clinicContactSettings/{id} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // Callback requests — patient owns own; staff reads via backend (phone privacy)
+    match /callbackRequests/{cbId} {
+      function cbData() { return get(/databases/$(database)/documents/callbackRequests/$(cbId)).data; }
+      allow read: if isAdmin()
+        || (isSignedIn() && resource.data.patientUid == request.auth.uid)
+        || (isSignedIn() && request.auth.token.admin == true && cbData().assignedStaffUid == request.auth.uid);
+      allow write: if false;
+    }
+
+    // ---------- familyActivityLogs (audit trail) ----------
     match /familyActivityLogs/{logId} {
       allow read, write: if false; // backend only
     }

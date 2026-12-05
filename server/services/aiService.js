@@ -89,7 +89,7 @@ async function chat({ messages, userId }) {
     'check_queue', 'check_in', 'patients_ahead', 'check_appointments', 'get_clinics', 'get_doctors',
     'check_availability', 'find_department', 'navigate_pharmacy', 'navigate_consultation',
     'navigate_counter', 'navigate_toilets', 'navigate_lifts', 'navigate_waiting',
-    'scan_card', 'read_scanned_appointment', 'get_scanned_appointments', 'next_hospital_appointment', 'remind_scanned_appointment', 'family_assistance', 'get_family_members', 'read_family_replies', 'send_family_message', 'grant_family_permission', 'human_assistance', 'change_language',
+    'scan_card', 'read_scanned_appointment', 'get_scanned_appointments', 'next_hospital_appointment', 'remind_scanned_appointment', 'family_assistance', 'get_family_members', 'read_family_replies', 'send_family_message', 'grant_family_permission', 'human_assistance', 'request_human_handover', 'change_language',
     'update_profile', 'repeat', 'navigate_route', 'smalltalk', 'unclear',
   ]);
   return {
@@ -202,7 +202,11 @@ RULES:
 - confirm_action: ONLY when a pending proposal exists AND the patient clearly agrees.
 - If the user's intent is ambiguous, set needsClarification=true and ask ONE short question.
 - If it is smalltalk/greeting, intent=smalltalk and missing=[].
-- FAMILY: if the patient asks what their family can see/do, intent=get_family_members.
+- HUMAN HANDOVER: if the patient wants a REAL person ("I want to speak to a real person",
+  "can I talk to the clinic receptionist", "saya nak bercakap dengan staf", "எனக்கு ஒருவரிடம் பேச வேண்டும்", "我想和诊所工作人员说话"),
+  intent=request_human_handover. The backend will present options (live chat, call clinic,
+  callback). NEVER claim a human is connected — say you can hand them over to the options.
+FAMILY: if the patient asks what their family can see/do, intent=get_family_members.
   If the patient asks you to tell/notify their family they need help (booking, transport,
   understanding a card, or to be contacted), intent=family_assistance and set
   assistanceType to the closest match (or null). Never promise the family has been

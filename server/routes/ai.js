@@ -514,7 +514,7 @@ router.post('/receptionist', verifyAuth(false), aiRateLimit, async (req, res) =>
     const factActions = new Set([      'confirm_booking', 'booking_confirmed', 'cancel_done', 'reschedule_done',
       'slot_taken', 'queue_status', 'checked_in', 'scanned_read', 'scanned_list',
       'confirm_cancel', 'confirm_reschedule', 'confirm_reschedule_pending', 'error',
-      'family_replies', 'family_message_sent', 'confirm_grant_permission', 'family_permission_granted',
+      'family_replies', 'family_message_sent', 'confirm_grant_permission', 'family_permission_granted', 'human_handover',
       'family_list', 'family_assistance_sent',
     ]);
     let usedTemplate = false;
@@ -573,6 +573,14 @@ router.post('/receptionist', verifyAuth(false), aiRateLimit, async (req, res) =>
             finalReply = `Your appointment ${a.appointment.reference} is on ${st.spokenDate(a.appointment.date, language)} at ${st.spokenTime(a.appointment.time, language)}. `
               + `I can move it to ${st.spokenDate(a.newDate, language)} at ${st.spokenTime(a.newTime, language)}. Shall I confirm this change?`;
           }
+          usedTemplate = true;
+          break;
+        }
+        case 'human_handover': {
+          finalReply = (a.staffAvailable
+            ? 'Staff are available right now. '
+            : 'Staff are currently away, but you can leave a message. ')
+            + 'I can hand you over: open Help & Human Assistance for live chat with clinic staff, or call the clinic at ' + (a.phone || '') + '. A callback request is also available there.';
           usedTemplate = true;
           break;
         }

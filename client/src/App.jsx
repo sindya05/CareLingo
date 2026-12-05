@@ -35,6 +35,7 @@ import AdminPatients from './pages/admin/AdminPatients';
 import AdminDoctors from './pages/admin/AdminDoctors';
 import AdminAppointments from './pages/admin/AdminAppointments';
 import AdminQueue from './pages/admin/AdminQueue';
+import AdminHumanAssistance from './pages/admin/AdminHumanAssistance';
 import AdminSchedules from './pages/admin/AdminSchedules';
 import AdminMaps from './pages/admin/AdminMaps';
 import AdminReports from './pages/admin/AdminReports';
@@ -90,6 +91,7 @@ export default function App() {
               <Route path="doctors" element={<AdminDoctors />} />
               <Route path="appointments" element={<AdminAppointments />} />
               <Route path="queue" element={<AdminQueue />} />
+              <Route path="human-assistance" element={<AdminHumanAssistance />} />
               <Route path="schedules" element={<AdminSchedules />} />
               <Route path="maps" element={<AdminMaps />} />
               <Route path="reports" element={<AdminReports />} />
