@@ -63,10 +63,18 @@ function parseDateToISO(raw) {
   const today = new Date();
   if (t === 'today' || t === 'hari ini' || t === 'இன்று' || t === '今天') return { iso: iso(today), yearInvented: false };
   if (t === 'tomorrow' || t === 'esok' || t === 'நாளை' || t === '明天') { const d = new Date(today); d.setDate(d.getDate() + 1); return { iso: iso(d), yearInvented: false }; }
+  // Strict calendar construction (Fix 3): JavaScript normalises day overflow
+  // ("february 30" → March 2). Round-trip check rejects impossible dates —
+  // including 30 Feb and non-leap 29 Feb — instead of silently rolling them.
+  const strictDate = (y, mo, d) => {
+    const dt = new Date(y, mo, d);
+    return (dt.getFullYear() === y && dt.getMonth() === mo && dt.getDate() === d) ? dt : null;
+  };
   let m = t.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (m) {
     const [y, mo, d] = [parseInt(m[1], 10), parseInt(m[2], 10) - 1, parseInt(m[3], 10)];
-    const stated = new Date(y, mo, d);
+    const stated = strictDate(y, mo, d);
+    if (!stated) return null; // impossible calendar date — never substitute another
     const todayMid = new Date(today.getFullYear(), today.getMonth(), today.getDate());
     if (stated < todayMid) {
       // Explicit past year — never silently change it; report so the AI can ask
@@ -101,7 +109,7 @@ function parseDateToISO(raw) {
     const day = dayWordOrdinal(wm[2]);
     let year = today.getFullYear();
     if (month < today.getMonth() || (month === today.getMonth() && day < today.getDate())) year += 1;
-    return { iso: iso(new Date(year, month, day)), yearInvented: false };
+    const __d = strictDate(year, month, day); if (!__d) return null; return { iso: iso(__d), yearInvented: false };
   }
   wm = t.match(/the\s+([a-z ]+?)\s+of\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*/);
   if (wm && dayWordOrdinal(wm[1]) !== undefined) {
@@ -109,7 +117,7 @@ function parseDateToISO(raw) {
     const day = dayWordOrdinal(wm[1]);
     let year = today.getFullYear();
     if (month < today.getMonth() || (month === today.getMonth() && day < today.getDate())) year += 1;
-    return { iso: iso(new Date(year, month, day)), yearInvented: false };
+    const __d = strictDate(year, month, day); if (!__d) return null; return { iso: iso(__d), yearInvented: false };
   }
   // Bare word day before the month ("sixteen december")
   const wordDayOnly = t.match(/^([a-z ]+?)\s+(?:of\s+)?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*$/);
@@ -118,7 +126,7 @@ function parseDateToISO(raw) {
     const month = months[wordDayOnly[2]];
     let year = today.getFullYear();
     if (month < today.getMonth() || (month === today.getMonth() && day < today.getDate())) year += 1;
-    return { iso: iso(new Date(year, month, day)), yearInvented: false };
+    const __d = strictDate(year, month, day); if (!__d) return null; return { iso: iso(__d), yearInvented: false };
   }
   // Numeric day before month ("16 december", "16th of december")
   m = t.match(/^(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*(?:\s+(\d{4}))?$/);
@@ -127,7 +135,7 @@ function parseDateToISO(raw) {
     const month = months[m[2]];
     let year = m[3] ? parseInt(m[3], 10) : today.getFullYear();
     if (!m[3] && (month < today.getMonth() || (month === today.getMonth() && day < today.getDate()))) year += 1;
-    return { iso: iso(new Date(year, month, day)), yearInvented: false };
+    const __d = strictDate(year, month, day); if (!__d) return null; return { iso: iso(__d), yearInvented: false };
   }
   // "the 16th of december" — ordinal number before "of <month>"
   m = t.match(/the\s+(\d{1,2})(?:st|nd|rd|th)?\s+of\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*/);
@@ -136,7 +144,7 @@ function parseDateToISO(raw) {
     const month = months[m[2]];
     let year = today.getFullYear();
     if (month < today.getMonth() || (month === today.getMonth() && day < today.getDate())) year += 1;
-    return { iso: iso(new Date(year, month, day)), yearInvented: false };
+    const __d = strictDate(year, month, day); if (!__d) return null; return { iso: iso(__d), yearInvented: false };
   }
   m = t.match(/(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s*(\d{1,2})/);
   if (m) {
@@ -144,7 +152,7 @@ function parseDateToISO(raw) {
     const day = parseInt(m[2], 10);
     let year = today.getFullYear();
     if (month < today.getMonth() || (month === today.getMonth() && day < today.getDate())) year += 1;
-    return { iso: iso(new Date(year, month, day)), yearInvented: false };
+    const __d = strictDate(year, month, day); if (!__d) return null; return { iso: iso(__d), yearInvented: false };
   }
   return null;
 }
