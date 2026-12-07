@@ -210,5 +210,21 @@ const notifsFor = async (uid) => {
   check('unauthorised caregiver receives no queue notifications', cgBefore === cgAfter, `${cgBefore} vs ${cgAfter}`);
 
   console.log(`\n================\nLIVE: ${passed} passed, ${failed} failed`);
+
+  // Self-cleanup: remove THIS run's test records so re-runs never collide with
+  // themselves (Firebase Auth accounts are reused; Firestore records are removed).
+  try {
+    for (const appt of [b1.appointment, b2.ok && b2.appointment, fbBook.ok && fbBook.appointment, conc1.ok && conc1.appointment, conc2.ok && conc2.appointment].filter(Boolean)) {
+      await adb.collection('appointments').doc(appt.id).delete().catch(() => {});
+    }
+    await adb.collection('familyLinks').doc(linkId).delete().catch(() => {});
+    const ars = await adb.collection('assistanceRequests').where('patientUid', '==', P).get();
+    for (const d of ars.docs) await d.ref.delete().catch(() => {});
+    for (const u of [P, P2, CG]) {
+      const ns = await adb.collection('notifications').where('recipientUid', '==', u).get();
+      for (const d of ns.docs) await d.ref.delete().catch(() => {});
+    }
+    console.log('cleanup ✓ (test records removed)');
+  } catch (e) { console.log('cleanup warning:', e.message); }
   process.exit(failed === 0 ? 0 : 1);
 })().catch((e) => { console.error('SUITE ERROR:', e.message); process.exit(1); });
