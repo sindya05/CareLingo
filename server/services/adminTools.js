@@ -124,4 +124,73 @@ async function adminSkipAbsent() {
   return { ok: true, ...result };
 }
 
-module.exports = { getDashboardStats, listDoctors, updateDoctor, adminCallNext, adminSkipAbsent };
+
+/** Patient search by name/email — minimal fields only (admin-claim gated). */
+async function searchPatients(term) {
+  const q = String(term || '').trim().toLowerCase();
+  const snap = await db().collection('users').where('role', '==', 'patient').get();
+  return snap.docs
+    .map((d) => ({ uid: d.id, ...d.data() }))
+    .filter((u) => !q || (u.name || '').toLowerCase().includes(q) || (u.email || '').toLowerCase().includes(q))
+    .slice(0, 50)
+    .map((u) => ({
+      uid: u.uid,
+      name: u.name || null,
+      email: u.email || null,
+      createdAt: u.createdAt || null,
+      // No phone/address/medical data exposed — administration minimum necessary.
+    }));
+}
+
+/** Appointment management — filterable list (date/status/patientUid). */
+async function listAppointments({ date, status, patientUid, limit = 100 }) {
+  let q = db().collection('appointments').where('clinicId', '==', DEMO_CLINIC_ID);
+  if (date) q = q.where('date', '==', date);
+  if (status) q = q.where('status', '==', status);
+  if (patientUid) q = q.where('patientUid', '==', patientUid);
+  const snap = await q.limit(Math.min(limit, 200)).get();
+  return snap.docs.map((d) => ({ id: d.id, ...d.data() }))
+    .sort((a, b) => (b.date + (b.time || '')).localeCompare(a.date + (a.time || '')));
+}
+
+/** Admin cancel an appointment (status management, transaction-guarded). */
+async function adminCancelAppointment({ appointmentId }) {
+  const ref = db().collection('appointments').doc(appointmentId);
+  const result = await db().runTransaction(async (tx) => {
+    const doc = await tx.get(ref);
+    if (!doc.exists) throw new Error('not_found');
+    if (doc.data().status !== 'confirmed') throw new Error('not_confirmable');
+    tx.update(ref, { status: 'cancelled', cancelledBy: 'admin', updatedAt: FieldValue.serverTimestamp() });
+    return doc.data();
+  });
+  // Notify the patient (best-effort, dedup ID like other appointment notifications)
+  try {
+    const a = { id: appointmentId, ...result };
+    await db().collection('notifications').doc('appt_' + appointmentId + '_appointment_cancelled_' + a.date + '_' + a.time).set({
+      type: 'appointment_cancelled',
+      title: 'Appointment cancelled',
+      body: (a.doctorName || 'The doctor') + ', ' + a.date + ' at ' + a.time + '.',
+      recipientUid: a.patientUid,
+      appointmentRef: appointmentId,
+      read: false,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+  } catch (e) { console.error('[CareLingo Admin] cancel notification failed:', e.message); }
+  return { ok: true, id: appointmentId };
+}
+
+/** Schedule conflicts check — confirmed appointments that would clash with a working-day change. */
+async function scheduleImpact(doctorId, newWorkingDays) {
+  const snap = await db().collection('appointments')
+    .where('clinicId', '==', DEMO_CLINIC_ID)
+    .where('doctorId', '==', doctorId)
+    .where('status', '==', 'confirmed')
+    .get();
+  const dayOf = (iso) => ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][new Date(iso + 'T00:00:00').getDay()];
+  const future = snap.docs.map((d) => d.data()).filter((a) => a.date >= new Date().toISOString().slice(0, 10));
+  const clashes = future.filter((a) => !newWorkingDays.includes(dayOf(a.date)));
+  return { upcomingCount: future.length, clashCount: clashes.length, clashes: clashes.slice(0, 5).map((a) => ({ date: a.date, time: a.time, reference: a.reference })) };
+}
+
+module.exports = { getDashboardStats, listDoctors, updateDoctor, adminCallNext, adminSkipAbsent, searchPatients, listAppointments, adminCancelAppointment, scheduleImpact };
+

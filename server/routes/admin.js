@@ -46,4 +46,34 @@ router.post('/queue/skip-absent', verifyAuth(true), wrap(async (req, res) => {
   }
 }));
 
+
+router.get('/patients', verifyAuth(true), wrap(async (req, res) => {
+  res.json({ patients: await admin.searchPatients(req.query.search) });
+}));
+
+router.get('/appointments', verifyAuth(true), wrap(async (req, res) => {
+  res.json({ appointments: await admin.listAppointments({
+    date: req.query.date || null,
+    status: req.query.status || null,
+    patientUid: req.query.patientUid || null,
+    limit: Number(req.query.limit) || 100,
+  }) });
+}));
+
+router.put('/appointments/:id/cancel', verifyAuth(true), wrap(async (req, res) => {
+  try {
+    res.json(await admin.adminCancelAppointment({ appointmentId: req.params.id }));
+  } catch (e) {
+    const status = { not_found: 404, not_confirmable: 409 }[e.message] || 500;
+    return res.status(status).json({ error: e.message, code: e.message });
+  }
+}));
+
+router.get('/doctors/:id/schedule-impact', verifyAuth(true), wrap(async (req, res) => {
+  const days = String(req.query.workingDays || '').split(',').filter(Boolean);
+  if (!days.length) return res.status(400).json({ error: 'workingDays query required', code: 'invalid_working_days' });
+  res.json(await admin.scheduleImpact(req.params.id, days));
+}));
+
+
 module.exports = router;
