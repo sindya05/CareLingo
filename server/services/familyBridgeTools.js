@@ -683,6 +683,7 @@ async function requestTemporaryPermission({ uid, requestId, operation }) {
 
   await ref.collection('permissionRequests').add({
     caregiverUid: uid,
+    caregiverName: (await getAuth().getUser(uid).catch(() => null))?.displayName || null,
     operation,
     status: 'pending',
     createdAt: FieldValue.serverTimestamp(),
@@ -691,7 +692,7 @@ async function requestTemporaryPermission({ uid, requestId, operation }) {
     recipientUid: reqData.patientUid,
     type: 'permission_request',
     title: 'Permission needed',
-    body: `Your family member needs permission to ${operation.replace(/_/g, ' ')} for this request.`,
+    body: `${(await getAuth().getUser(uid).catch(() => null))?.displayName || 'Your family member'} needs permission to ${operation.replace(/_/g, ' ')} for this request.`,
     requestId,
     read: false,
     createdAt: FieldValue.serverTimestamp(),

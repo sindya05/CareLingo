@@ -84,7 +84,9 @@ export default function FamilyBridgePage() {
   const [permDialog, setPermDialog] = useState(null); // {type, caregiverUid, choice} before sending
   const [permRequests, setPermRequests] = useState([]); // caregiver permission requests awaiting my answer
 
-  // Realtime listener: caregivers' permission requests on my open assistance requests
+  // Realtime listener: caregivers' permission requests on my open assistance requests.
+  // Falls back to my family-links list for the caregiver's name when the request doc
+  // predates caregiverName being stored server-side.
   useEffect(() => {
     if (!firebaseReady || !user?.uid || requests.length === 0) return;
     const unsubs = [];
@@ -93,9 +95,10 @@ export default function FamilyBridgePage() {
       const unsub = onSnapshot(q, (snap) => {
         snap.docs.forEach((d) => {
           const data = d.data();
+          const linked = links.find((l) => l.caregiverUid === data.caregiverUid);
           setPermRequests((prev) => {
             const next = prev.filter((p) => p.id !== d.id);
-            next.push({ id: d.id, requestId: r.id, requestType: r.type, ...data });
+            next.push({ id: d.id, requestId: r.id, requestType: r.type, caregiverName: data.caregiverName || linked?.caregiverName, ...data });
             return next;
           });
         });
@@ -103,7 +106,7 @@ export default function FamilyBridgePage() {
       unsubs.push(unsub);
     });
     return () => unsubs.forEach((u) => u());
-  }, [requests, user?.uid]);
+  }, [requests, links, user?.uid]);
 
   // Realtime links (fallback to one-shot fetch when Firebase is off)
   useEffect(() => {
@@ -451,12 +454,12 @@ export default function FamilyBridgePage() {
                     <AssistanceRequestConversation requestId={r.id} />
                   </div>
                 )}
-                {/* Caregiver permission requests awaiting my approval */}
+                {/* Caregiver permission requests awaiting my approval — three choices */}
                 {permRequests.filter((p) => p.requestId === r.id).map((p) => (
                   <div key={p.id} className="notice" style={{ marginTop: 8, borderColor: '#93c5fd', background: '#eff6ff' }}>
                     🔑 <strong>{p.caregiverName || 'Your family member'}</strong> asks permission to{' '}
-                    <strong>{p.operation.replace(/_/g, ' ')}</strong> for this request (expires after 24 hours).
-                    <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                    <strong>{p.operation.replace(/_/g, ' ')}</strong> for this request.
+                    <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
                       <button
                         className="btn btn-primary" style={{ minHeight: 46 }} disabled={busy}
                         onClick={async () => {
@@ -465,11 +468,37 @@ export default function FamilyBridgePage() {
                             const { respondPermissionRequest } = await import('../../services/familyBridgeClient');
                             await respondPermissionRequest(r.id, p.id, true);
                             setPermRequests((prev) => prev.filter((x) => x.id !== p.id));
+                            setSentNote({ ok: true, text: 'Approved — they can help with this request for 24 hours.' });
+                            setTimeout(() => setSentNote(null), 6000);
                           } catch (e) { setError(e.message); }
                           setBusy(false);
                         }}
                       >
-                        ✅ Approve
+                        ✅ Approve (this request, 24h)
+                      </button>
+                      <button
+                        className="btn btn-secondary" style={{ minHeight: 46 }} disabled={busy}
+                        onClick={async () => {
+                          setBusy(true);
+                          try {
+                            const { grantTemporaryPermission, updateFamilyPermissions } = await import('../../services/familyBridgeClient');
+                            // Ongoing: grant now AND flip the permanent permission on
+                            await grantTemporaryPermission(r.id, p.caregiverUid, p.operation, 24);
+                            const link = links.find((l) => l.caregiverUid === p.caregiverUid);
+                            const permKey = { book_appointment: 'book_appointments', view_appointments: 'view_appointments', view_queue: 'view_queue', cancel_appointment: 'cancel_appointments', reschedule_appointment: 'reschedule_appointments' }[p.operation] || null;
+                            if (link && permKey) {
+                              await updateFamilyPermissions(link.id, { [permKey]: true });
+                            }
+                            const { respondPermissionRequest } = await import('../../services/familyBridgeClient');
+                            await respondPermissionRequest(r.id, p.id, true);
+                            setPermRequests((prev) => prev.filter((x) => x.id !== p.id));
+                            setSentNote({ ok: true, text: 'Approved — they can always do this now. You can change it anytime under “Choose what they can do”.' });
+                            setTimeout(() => setSentNote(null), 6000);
+                          } catch (e) { setError(e.message); }
+                          setBusy(false);
+                        }}
+                      >
+                        🔐 Always allow this
                       </button>
                       <button
                         className="btn btn-danger" style={{ minHeight: 46 }} disabled={busy}
