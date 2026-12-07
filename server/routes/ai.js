@@ -331,64 +331,77 @@ function normaliseMultilingualDate(raw) {
     // question can never repeat. The stale invalid date in requestedDate is overwritten.
     const AFFIRMATIVE_RE = /^(yes|yeah|haa|yep|ok(ay)?|sure|correct|that's right|confirm|ya|ha|betul|是|好|对|ஆமாம்|ஆமா|சரி)\b/i;
     const YEAR_ONLY_RE = /^(20\d{2}|\u4e8c\u3007[\u4e00-\u9fa5]{1,4}|\d{4})\b/;
-    if (taskCtx?.yearClarification) {
-      // A pending proposal from before the clarification is stale — its date was the
-      // one being questioned. Invalidate it so the rebuilt proposal gets a fresh nonce.
-      if (pending) pendingStore.consumePending(uid, clientNonce || pending.nonce);
+    // Only treat the message as an answer if the question was asked recently —
+    // an old yearClarification (e.g. left over from an earlier task) must never
+    // hijack "Yes please confirm" for a booking proposal.
+    const ycRecent = taskCtx?.yearClarification?.askedAt
+      && (Date.now() - new Date(taskCtx.yearClarification.askedAt).getTime()) < 120000;
+    if (taskCtx?.yearClarification && ycRecent) {
       console.log('[CareLingo AI] year-clarification state present:', JSON.stringify(taskCtx.yearClarification), '| message:', message.slice(0, 40));
       const yc = taskCtx.yearClarification;
       const AFF = AFFIRMATIVE_RE.test(message.trim());
       const yearMatch = message.trim().match(YEAR_ONLY_RE);
-      const saysNo = /^(no|nope|nah|bukan|tidak|不|不是)\b/i.test(message.trim());
-      let rebuiltYear = null;
-      if (AFF) rebuiltYear = yc.proposedYear;
-      else if (yearMatch) rebuiltYear = /^\d{4}$/.test(yearMatch[1]) ? yearMatch[1] : convertCjkYear(yearMatch[1]);
-      else if (saysNo) {
-        // "No" without a replacement year — re-ask ONCE, differently (never the same wording)
-        await require('../services/taskContext').update(uid, {
-          yearClarification: { ...yc, reAsked: true },
-          task: 'booking', requestedDate: yc.originalRaw, requestedTime: yc.time || null,
-        }).catch(() => {});
-        return res.json({
-          reply: 'OK — what year would you like? For example, 2026 or 2027.',
-          intent, entities, missing: ['date'], needsClarification: true,
-          action: null, pendingNonce: null,
-        });
-      }
-      if (rebuiltYear) {
-        // Rebuild the date: take the original raw text, swap the (wrong or missing) year
-        const rebuiltRaw = /\b(19|20)\d{2}\b/.test(yc.originalRaw)
-          ? yc.originalRaw.replace(/\b(19|20)\d{2}\b/, rebuiltYear)
-          : yc.originalRaw + ' ' + rebuiltYear;
-        const toolsY = require('../services/appointmentTools');
-        const rebuilt = toolsY.parseDateToISO(normaliseMultilingualDate(rebuiltRaw));
-        const newTime = entities?.time || yc.time || null;
-        // Clear the clarification state FIRST — the question is answered, never repeated.
-        await require('../services/taskContext').update(uid, {
-          task: 'booking',
-          yearClarification: null,
-          requestedDate: rebuilt?.iso || null,
-          requestedTime: newTime,
-          appointmentId: null,
-        }).catch(() => {});
-        if (!rebuilt?.iso) {
+      const saysNo = /^(no|nope|nah|bukan|tidak|不|不是)/i.test(message.trim());
+      // Only interpret when the message is actually an answer to the year question
+      // (affirmation / bare year / explicit no). Any other message — critically
+      // "Yes please confirm" for an existing booking proposal — leaves the state and
+      // any pending proposal untouched so the normal confirmation flow runs.
+      if (!AFF && !yearMatch && !saysNo) {
+        console.log('[CareLingo AI] not a year answer — skipping clarification resolution');
+      } else {
+        // A pending proposal from before the clarification is stale — its date was the
+        // one being questioned. Invalidate it so the rebuilt proposal gets a fresh nonce.
+        if (pending) pendingStore.consumePending(uid, clientNonce || pending.nonce);
+        let rebuiltYear = null;
+        if (AFF) rebuiltYear = yc.proposedYear;
+        else if (yearMatch) rebuiltYear = /^d{4}$/.test(yearMatch[1]) ? yearMatch[1] : convertCjkYear(yearMatch[1]);
+        else if (saysNo) {
+          // "No" without a replacement year — re-ask ONCE, differently
+          await require('../services/taskContext').update(uid, {
+            yearClarification: { ...yc, reAsked: true },
+            task: 'booking', requestedDate: yc.originalRaw, requestedTime: yc.time || null,
+          }).catch(() => {});
           return res.json({
-            reply: 'I couldn\'t build that date — could you give me the full date, for example "December 24 2026"?',
+            reply: 'OK — what year would you like? For example, 2026 or 2027.',
             intent, entities, missing: ['date'], needsClarification: true,
             action: null, pendingNonce: null,
           });
         }
-        if (rebuilt.iso < new Date().toISOString().slice(0, 10)) {
-          return res.json({
-            reply: `${require('../services/speechText').spokenDate(rebuilt.iso, language)} has already passed. Please choose a future date and I'll set it up.`,
-            intent, entities, missing: ['date'], needsClarification: true,
-            action: null, pendingNonce: null,
-          });
+        if (rebuiltYear) {
+          // Rebuild the date: swap the wrong/missing year, keep month/day/time
+          const rebuiltRaw = /\b(19|20)\d{2}\b/.test(yc.originalRaw)
+            ? yc.originalRaw.replace(/\b(19|20)\d{2}\b/, rebuiltYear)
+            : yc.originalRaw + ' ' + rebuiltYear;
+          const toolsY = require('../services/appointmentTools');
+          const rebuilt = toolsY.parseDateToISO(normaliseMultilingualDate(rebuiltRaw));
+          const newTime = entities?.time || yc.time || null;
+          // Clear the clarification state — the question is answered, never repeated.
+          await require('../services/taskContext').update(uid, {
+            task: 'booking',
+            yearClarification: null,
+            requestedDate: rebuilt?.iso || null,
+            requestedTime: newTime,
+            appointmentId: null,
+          }).catch(() => {});
+          if (!rebuilt?.iso) {
+            return res.json({
+              reply: "I couldn't build that date — could you give me the full date, for example \"December 24 2026\"?",
+              intent, entities, missing: ['date'], needsClarification: true,
+              action: null, pendingNonce: null,
+            });
+          }
+          if (rebuilt.iso < new Date().toISOString().slice(0, 10)) {
+            return res.json({
+              reply: `${require('../services/speechText').spokenDate(rebuilt.iso, language)} has already passed. Please choose a future date and I'll set it up.`,
+              intent, entities, missing: ['date'], needsClarification: true,
+              action: null, pendingNonce: null,
+            });
+          }
+          // Rebuilt date is valid and future — continue into the normal flow
+          entities.date = rebuilt.iso;
+          if (newTime && !entities.time) entities.time = newTime;
+          entities.yearClarified = true;
         }
-        // Rebuilt date is valid and future — inject it and continue into the normal flow
-        entities.date = rebuilt.iso;
-        if (newTime && !entities.time) entities.time = newTime;
-        entities.yearClarified = true;
       }
     }
     // Anti-invention date guard: applies to NEW booking dates only. For reschedule/cancel/
@@ -488,8 +501,9 @@ function normaliseMultilingualDate(raw) {
             type: 'booking',
             payload: { date: availability.date, time: availability.requestedTime, doctorId: availability.doctors?.[0]?.id || null },
           });
+          const st2 = require('../services/speechText');
           return res.json({
-            reply: 'Let me check that again for you.',
+            reply: `Got it — ${st2.spokenDate(availability.date, language)} at ${st2.spokenTimeNatural(availability.requestedTime, language)}. Shall I confirm this booking?`,
             intent, entities, missing: [], needsClarification: true,
             action: {
               action: 'confirm_booking',
