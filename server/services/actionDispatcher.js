@@ -23,9 +23,14 @@ const DEMO_CLINIC_NAME = 'CareLingo Demo Clinic (KL)';
  */
 async function dispatch({ uid, patientName, intent, entities, confirm }) {
   const date = entities?.date;
-  const time = entities?.timePreference === 'morning' ? '10:00'
-    : entities?.timePreference === 'afternoon' ? '14:00'
-    : entities?.time; // raw time string from the model
+  // An exact stated time ALWAYS wins — a period preference only fills in when the
+  // patient gave no clock time. Substituting "6 AM" with 10:00 because the model also
+  // tagged "morning" silently rewrites the patient's request.
+  const statedExact = entities?.time ? tools.parseTimeToHHmm(entities.time) : null;
+  const time = statedExact
+    || (entities?.timePreference === 'morning' ? null // handled by the preference-only branch below
+      : entities?.timePreference === 'afternoon' ? null
+        : entities?.time); // raw time string from the model
 
   switch (intent) {
     case 'get_clinics':

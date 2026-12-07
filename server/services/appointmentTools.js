@@ -21,7 +21,10 @@ function db() { return getFirestore(); }
  * Bare numbers are accepted as clock hours (9..12 → morning, 13..18 → afternoon). */
 function parseTimeToHHmm(raw) {
   if (raw === null || raw === undefined) return null;
-  const t = String(raw).trim().toLowerCase();
+  let t = String(raw).trim().toLowerCase();
+  // Multilingual hour markers: Tamil "மணி" (o'clock), Mandarin "点/点鐘". The digits
+  // carry the hour; afternoon words (மதியம்/下午) are handled by the caller's context.
+  t = t.replace(/\s*(மணி|点鐘|点)\s*$/, '').trim();
   let m = t.match(/^(\d{1,2})(?::(\d{2}))?(?:\s*(am|pm|a\.m\.|p\.m\.))?$/);
   if (m) {
     let h = parseInt(m[1], 10);
@@ -59,7 +62,12 @@ function parseTimeToHHmm(raw) {
  * patient for clarification instead of silently changing the year. */
 function parseDateToISO(raw) {
   if (!raw) return null;
-  const t = String(raw).trim().toLowerCase();
+  let t = String(raw).trim().toLowerCase();
+  // Malay month words map onto their English stems so every later month regex matches:
+  // januari→january, februari→february, mac→march, mei→may, ogos→august, disember→december.
+  t = t.replace(/\b(januari|februari|mac|mei|ogos|disember)\b/g, (m) => ({
+    januari: 'january', februari: 'february', mac: 'march', mei: 'may', ogos: 'august', disember: 'december',
+  }[m]));
   const today = new Date();
   if (t === 'today' || t === 'hari ini' || t === 'இன்று' || t === '今天') return { iso: iso(today), yearInvented: false };
   if (t === 'tomorrow' || t === 'esok' || t === 'நாளை' || t === '明天') { const d = new Date(today); d.setDate(d.getDate() + 1); return { iso: iso(d), yearInvented: false }; }

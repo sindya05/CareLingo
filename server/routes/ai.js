@@ -93,6 +93,30 @@ router.post('/receptionist', verifyAuth(false), aiRateLimit, async (req, res) =>
     let reply = result.reply;
     let intent = result.intent;
 
+    /** Booking-verb match helper used by the deterministic entity fallback. */
+function bookingVerbMatch(message) {
+  return /\bbook\b.*appointment|\bnew appointment\b|book|tempah|முன்பதிவு|预约|செய்யவும்|appointment/i.test(message || '');
+}
+
+/** Normalise multilingual month/date words to an English form parseDateToISO accepts. */
+function normaliseMultilingualDate(raw) {
+  const MONTH_MAP = {
+    januari: 'january', februari: 'february', mac: 'march', mei: 'may', ogos: 'august',
+    disember: 'december', dis: 'december',
+    'ஜனவரி': 'january', 'பிப்ரவரி': 'february', 'மார்ச்': 'march', 'ஏப்ரல்': 'april',
+    'மே': 'may', 'ஜூன்': 'june', 'ஜூலை': 'july', 'ஆகஸ்ட்': 'august',
+    'செப்டம்பர்': 'september', 'அக்டோபர்': 'october', 'நவம்பர்': 'november', 'டிசம்பர்': 'december',
+  };
+  let s = String(raw);
+  // Tamil month + day + year ("டிசம்பர் 28 2026") → "december 28 2026"
+  s = s.replace(/(ஜனவரி|பிப்ரவரி|மார்ச்|ஏப்ரல்|மே|ஜூன்|ஜூலை|ஆகஸ்ட்|செப்டம்பர்|அக்டோபர்|நவம்பர்|டிசம்பர்)/, (m) => MONTH_MAP[m]);
+  s = s.replace(/\b(januari|februari|mac|mei|ogos|disember)\b/gi, (m) => MONTH_MAP[m.toLowerCase()]);
+  // Mandarin "2026年12月28日" → "2026-12-28"
+  const zh = s.match(/(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*[日號]/);
+  if (zh) return `${zh[1]}-${zh[2].padStart(2, '0')}-${zh[3].padStart(2, '0')}`;
+  return s;
+}
+
     // Explicit booking verbs override a stale reschedule task — "book a new appointment"
     // after a reschedule conversation means a NEW booking, never a modification. But
     // "move/change" verbs keep the reschedule workflow even if the LLM says book.
@@ -101,6 +125,41 @@ router.post('/receptionist', verifyAuth(false), aiRateLimit, async (req, res) =>
         && /\bbook\b.*appointment|\bnew appointment\b/i.test(message)) {
       intent = 'book_appointment';
       result.intent = 'book_appointment';
+    }
+    // Multilingual booking verbs: the LLM often classifies Malay/Tamil/Mandarin booking
+    // utterances as smalltalk/unclear. A clear booking verb + date in the message is a
+    // booking — promote it (entities get filled by the fallback below; a pending
+    // proposal with newly stated details is re-proposed, never auto-confirmed).
+    const MULTILINGUAL_BOOKING = /(tempah|buat temu janji|முன்பதிவு|预约|預約)/i;
+    if (['smalltalk', 'unclear'].includes(intent)
+        && MULTILINGUAL_BOOKING.test(message)
+        && !/\b(move|change|reschedul|swap|transfer|batalkan|tunda)\b/i.test(message)) {
+      intent = 'book_appointment';
+      result.intent = 'book_appointment';
+    }
+
+    // ---- Deterministic entity fallback for booking intents ----
+    // The LLM sometimes classifies a clearly-booked utterance as smalltalk/unclear and
+    // drops the date/time entities entirely. parseDateToISO/parseTimeToHHmm parse the
+    // RAW message reliably — fill missing entities from it rather than dropping the
+    // request (fixes "book … on December 24 2026 at 6 AM" being answered as chat).
+    // Runs even with a pending proposal: the pending+stated-time re-propose path below
+    // consumes the filled entities and stages a fresh, correctly slotted proposal.
+    if (intent === 'book_appointment' || bookingVerbMatch(message)) {
+      const tools2 = require('../services/appointmentTools');
+      if (!entities.date) {
+        // Multi-language month words too (Malay "Disember", Tamil "டிசம்பர்", Mandarin numbers)
+        const mDate = message.match(
+          /\b(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|jun(e)?|jul(y)?|aug(ust)?|sep(tember)?|oct(ober)?|nov(ember)?|dec(ember)?|januari|februari|mac|mei|ogos|disember)\s+\d{1,2}(st|nd|rd|th)?(\s+\d{4})?|\b\d{1,2}(st|nd|rd|th)?\s+(of\s+)?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|disember|januari)[a-z]*|\b\d{4}-\d{2}-\d{2}\b|\d{4}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*[日號]|(ஜனவரி|பிப்ரவரி|மார்ச்|ஏப்ரல்|மே|ஜூன்|ஜூலை|ஆகஸ்ட்|செப்டம்பர்|அக்டோபர்|நவம்பர்|டிசம்பர்)\s*\d{1,2}\s*\d{4}/i);
+        if (mDate) {
+          const parsed = tools2.parseDateToISO(normaliseMultilingualDate(mDate[0]));
+          if (parsed?.iso) entities.date = parsed.iso;
+        }
+      }
+      if (!entities.time) {
+        const mTime = message.match(/\b(\d{1,2})(:\d{2})?\s*(am|pm|a\.m\.|p\.m\.|o'?clock)\b|\b(\d{1,2}):(\d{2})\b|\d{1,2}\s*மணி|\d{1,2}\s*点/i);
+        if (mTime) entities.time = mTime[0].trim();
+      }
     }
 
     // ---- Confirmation detection (before context/correction handling) ----
