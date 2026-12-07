@@ -3,8 +3,13 @@ import { LANGUAGES, useApp } from '../../context/AppContext';
 import { useAuth } from '../../context/AuthContext';
 import { tFor } from '../../i18n/strings';
 
+const SIZE_LABELS = { normal: 'Normal', large: 'Large', xlarge: 'Extra large' };
+const SIZE_LABELS_MS = { normal: 'Normal', large: 'Besar', xlarge: 'Amat besar' };
+const SIZE_LABELS_TA = { normal: 'சாதாரண', large: 'பெரியது', xlarge: 'மிகப் பெரியது' };
+const SIZE_LABELS_ZH = { normal: '标准', large: '大', xlarge: '特大' };
+
 export default function ProfilePage() {
-  const { language, setLanguage } = useApp();
+  const { language, setLanguage, textSize, setTextSize } = useApp();
   const { user, profile, updateMyProfile, logout, demoMode } = useAuth();
   const t = tFor(language);
   const [name, setName] = useState(user?.name || '');
@@ -79,6 +84,17 @@ export default function ProfilePage() {
               <option key={l.code} value={l.code}>{l.native} ({l.enName})</option>
             ))}
           </select>
+        </div>
+        <div className="field">
+          <label htmlFor="psize">{t('profile.textSize')}</label>
+          <select id="psize" className="select" value={textSize} onChange={(e) => setTextSize(e.target.value)}>
+            {Object.keys(SIZE_LABELS).map((s) => (
+              <option key={s} value={s}>
+                {(language === 'ms' ? SIZE_LABELS_MS : language === 'ta' ? SIZE_LABELS_TA : language === 'zh' ? SIZE_LABELS_ZH : SIZE_LABELS)[s]}
+              </option>
+            ))}
+          </select>
+          <p style={{ color: 'var(--muted)', fontSize: '0.88rem', marginTop: 4 }}>{t('profile.textSizeHint')}</p>
         </div>
         {error && <p style={{ color: 'var(--danger)', fontWeight: 600 }} role="alert">{error}</p>}
         <button className="btn btn-primary" type="submit" disabled={busy}>

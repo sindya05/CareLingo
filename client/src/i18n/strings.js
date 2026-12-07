@@ -157,6 +157,15 @@ const T = {
   'profile.title': { en: 'My Profile', ms: 'Profil Saya', ta: 'என் சுயவிவரம்', zh: '我的个人资料' },
   'profile.language': { en: 'Language', ms: 'Bahasa', ta: 'மொழி', zh: '语言' },
   'profile.name': { en: 'Name', ms: 'Nama', ta: 'பெயர்', zh: '姓名' },
+  'profile.textSize': {
+    en: 'Text size', ms: 'Saiz teks', ta: 'எழுத்து அளவு', zh: '文字大小',
+  },
+  'profile.textSizeHint': {
+    en: 'Applies immediately and is remembered on this device.',
+    ms: 'Terus digunakan dan diingati pada peranti ini.',
+    ta: 'உடனடியாகப் பயன்படும் மற்றும் இந்த சாதனத்தில் நினவில் இருக்கும்.',
+    zh: '立即生效，并在此设备上记住。',
+  },
   'profile.saved': { en: 'Saved ✓', ms: 'Disimpan ✓', ta: 'சேமிக்கப்பட்டது ✓', zh: '已保存 ✓' },
 
   // Notifications
