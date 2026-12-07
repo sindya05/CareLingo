@@ -103,12 +103,12 @@ function parseDateToISO(raw) {
   };
   const months = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
   // "<month> [the] <word-day>" or "the <word-day> of <month>" (hyphenated days allowed)
-  let wm = t.match(/(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s*(?:the\s*)?([a-z]+(?:[\s-][a-z]+)?)(?:\s*\d{4})?$/);
+  let wm = t.match(/(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s*(?:the\s*)?([a-z]+(?:[\s-][a-z]+)?)(?:\s*(\d{4}))?$/);
   if (wm && dayWordOrdinal(wm[2]) !== undefined) {
     const month = months[wm[1]];
     const day = dayWordOrdinal(wm[2]);
-    let year = today.getFullYear();
-    if (month < today.getMonth() || (month === today.getMonth() && day < today.getDate())) year += 1;
+    let year = wm[3] ? parseInt(wm[3], 10) : today.getFullYear();
+    if (!wm[3] && (month < today.getMonth() || (month === today.getMonth() && day < today.getDate()))) year += 1;
     const __d = strictDate(year, month, day); if (!__d) return null; return { iso: iso(__d), yearInvented: false };
   }
   wm = t.match(/the\s+([a-z ]+?)\s+of\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*/);
@@ -146,12 +146,13 @@ function parseDateToISO(raw) {
     if (month < today.getMonth() || (month === today.getMonth() && day < today.getDate())) year += 1;
     const __d = strictDate(year, month, day); if (!__d) return null; return { iso: iso(__d), yearInvented: false };
   }
-  m = t.match(/(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s*(\d{1,2})/);
+  // Loose fallback: "<month> <day>[ <year>]" — the earlier paths cover stricter forms
+  m = t.match(/(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s*(\d{1,2})(?:\s+(\d{4}))?/);
   if (m) {
     const month = months[m[1]];
     const day = parseInt(m[2], 10);
-    let year = today.getFullYear();
-    if (month < today.getMonth() || (month === today.getMonth() && day < today.getDate())) year += 1;
+    let year = m[3] ? parseInt(m[3], 10) : today.getFullYear();
+    if (!m[3] && (month < today.getMonth() || (month === today.getMonth() && day < today.getDate()))) year += 1;
     const __d = strictDate(year, month, day); if (!__d) return null; return { iso: iso(__d), yearInvented: false };
   }
   return null;
@@ -225,7 +226,10 @@ async function checkAppointmentAvailability({ date, time, doctorId = null }) {
   let free;
   const requested = time ? parseTimeToHHmm(time) : null;
   if (requested && SLOT_TIMES.includes(requested)) {
-    free = working.some((d) => !booked.has(`${d.id}_${requested}`));
+    // Per-doctor model: when a specific doctor is requested, ONLY that doctor's
+    // slot matters — another doctor's booking at the same time is irrelevant.
+    const relevant = doctorId ? working.filter((d) => d.id === doctorId) : working;
+    free = relevant.some((d) => !booked.has(`${d.id}_${requested}`));
   } else {
     free = null; // time not specified or not a valid slot
   }
@@ -423,13 +427,22 @@ async function getAppointmentById(uid, appointmentId) {
 
 async function cancelAppointment({ uid, appointmentId }) {
   const ref = db().collection('appointments').doc(appointmentId);
-  await db().runTransaction(async (tx) => {
-    const doc = await tx.get(ref);
-    if (!doc.exists) throw new Error('not_found');
-    if (doc.data().patientUid !== uid) throw new Error('forbidden'); // ownership check
-    if (doc.data().status !== 'confirmed') throw new Error('not_confirmable');
-    tx.update(ref, { status: 'cancelled', updatedAt: FieldValue.serverTimestamp() });
-  });
+  try {
+    await db().runTransaction(async (tx) => {
+      const doc = await tx.get(ref);
+      if (!doc.exists) throw new Error('not_found');
+      if (doc.data().patientUid !== uid) throw new Error('forbidden'); // ownership check
+      if (doc.data().status !== 'confirmed') throw new Error('not_confirmable');
+      tx.update(ref, { status: 'cancelled', updatedAt: FieldValue.serverTimestamp() });
+    });
+  } catch (err) {
+    // Conform to the tools' { ok, error } contract — callers map codes to friendly
+    // replies; a raw throw here would surface as an unhandled 500.
+    if (['not_found', 'forbidden', 'not_confirmable'].includes(err.message)) {
+      return { ok: false, error: err.message };
+    }
+    throw err;
+  }
   return { ok: true, id: appointmentId };
 }
 

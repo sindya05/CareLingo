@@ -580,7 +580,7 @@ async function migrateLegacyReply({ uid, requestId }) {
   const data = snap.data();
   // Authorisation: only an authenticated participant (patient or current recipient
   // of the request) may trigger migration.
-  if (!uid || !assertParticipant(uid, data)) return { ok: false, error: 'forbidden' };
+  if (!uid || !(await assertParticipant(uid, data))) return { ok: false, error: 'forbidden' };
   if (!data.response) return { ok: true, migrated: false };
   const existing = await ref.collection('messages')
     .where('legacy', '==', true).limit(1).get();
@@ -882,8 +882,9 @@ async function bookWithTemporaryPermission({ caregiverUid, requestId, date, time
 
   const appointmentTools = require('./appointmentTools');
   const permRef = ref.collection('temporaryPermissions').doc(caregiverUid + '_book_appointment');
+  // NOTE: the query REF (not .get()) — tx.get() must run the query inside the transaction
   const linkQuery = () => db().collection('familyLinks')
-    .where('patientUid', '==', patientUid).where('caregiverUid', '==', caregiverUid).get();
+    .where('patientUid', '==', patientUid).where('caregiverUid', '==', caregiverUid);
 
   const reserveInTx = viaTemp ? async (tx) => {
     // Full in-transaction revalidation before consuming: request status, recipient,
