@@ -575,6 +575,7 @@ a:hover { color: var(--teal-700); }
 .map-room { fill: var(--blue-50); stroke: #7dd3fc; stroke-width: 2; cursor: pointer; }
 .map-room:hover { fill: var(--blue-100); }
 .map-room.selected { fill: var(--teal-100); stroke: var(--teal-600); stroke-width: 3; }
+.map-room-current { fill: #bfdbfe; stroke: var(--blue-600); stroke-width: 3; }
 .map-room.dest { fill: #fde8c8; stroke: var(--warn); stroke-width: 3; }
 .map-label { font-size: 13px; fill: #334155; font-weight: 600; pointer-events: none; }
 .route-line {
