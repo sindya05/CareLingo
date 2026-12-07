@@ -9,7 +9,7 @@ export default class ErrorBoundary extends Component {
   }
 
   static getDerivedStateFromError(error) {
-    return { hasError: true, message: String(error?.message || error) };
+    return { hasError: true, message: String(error?.message || error), stack: String(error?.stack || '') };
   }
 
   componentDidCatch(error, info) {
@@ -26,7 +26,7 @@ export default class ErrorBoundary extends Component {
             <p style={{ color: 'var(--muted)' }}>
               This screen had a problem. Your saved information is safe. Please try going back to the home page.
             </p>
-            <p style={{ color: 'var(--muted)', fontSize: '0.85rem' }}>{this.state.message.slice(0, 200)}</p>
+            <p style={{ color: 'var(--muted)', fontSize: '0.85rem' }}>{this.state.message.slice(0, 200)}<pre style={{ fontSize: '0.7rem', whiteSpace: 'pre-wrap', textAlign: 'left', color: 'var(--muted)' }}>{this.state.stack?.slice(0, 900)}</pre></p>
             <div style={{ display: 'flex', gap: '0.8rem', justifyContent: 'center', flexWrap: 'wrap', marginTop: '1rem' }}>
               <button
                 className="btn btn-primary btn-lg"

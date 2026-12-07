@@ -170,7 +170,7 @@ export default function NavigatorPage() {
     ms: 'Ketuk destinasi anda pada peta atau pilih di bawah.',
     ta: 'வரைபடத்தில் உங்கள் இலக்கைத் தட்டவும் அல்லது கீழே தேர்வு செய்யவும்.',
     zh: '點擊地圖上的目的地或在下方選擇。',
-  }[uiLang];
+  };
 
   const NAV_UI = {
     title: { en: 'Hospital Voice Navigator', ms: 'Panduan Suara Hospital', ta: 'மருத்துவமனை குரல் வழிகாட்டி', zh: '医院语音导航' },
@@ -193,11 +193,11 @@ export default function NavigatorPage() {
     lostConfirm: { en: 'Recalculate from here', ms: 'Kira semula dari sini', ta: 'இங்கிருந்து மீண்டும் கணக்கிடு', zh: '从这里重新计算' },
     lostCancel: { en: 'Cancel', ms: 'Batal', ta: 'ரத்து', zh: '取消' },
     legend: { en: '🟡 Yellow = destination · 🟢 Green = start · 🔴 Dotted red = calculated route', ms: '🟡 Kuning = destinasi · 🟢 Hijau = mula · 🔴 Merah putus-putus = laluan', ta: '🟡 மஞ்சள் = இலக்கு · 🟢 பச்சை = தொடக்கம் · 🔴 சிவப்பு புள்ளிகள் = வழி', zh: '🟡 黄色 = 目的地 · 🟢 绿色 = 起点 · 🔴 红色虚线 = 路线' },
-  }[uiLang];
+  };
 
   return (
     <div className="page" style={{ maxWidth: 860 }}>
-      <div className="page-title"><span style={{ fontSize: '1.8rem' }}>🧭</span><h1>{NAV_UI.title}</h1></div>
+      <div className="page-title"><span style={{ fontSize: '1.8rem' }}>🧭</span><h1>{NAV_UI.title[uiLang]}</h1></div>
       <DemoBanner>
         Demonstration floor plan: <strong>CareLingo Demo Hospital — Level 1</strong>. Route calculation
         works between these locations. No live indoor positioning is provided.
@@ -229,32 +229,32 @@ export default function NavigatorPage() {
               })}
             </svg>
           </div>
-          <p style={{ color: 'var(--muted)', fontSize: '0.95rem', marginTop: 8 }}>{NAV_UI.legend}</p>
+          <p style={{ color: 'var(--muted)', fontSize: '0.95rem', marginTop: 8 }}>{NAV_UI.legend[uiLang]}</p>
         </div>
 
         <div>
           <div className="card" style={{ marginBottom: '1rem' }}>
-            <p style={{ fontWeight: 700 }}>{greeting}</p>
+            <p style={{ fontWeight: 700 }}>{greeting[uiLang]}</p>
             <div className="field">
-              <label htmlFor="nav-start">{NAV_UI.startLabel}</label>
+              <label htmlFor="nav-start">{NAV_UI.startLabel[uiLang]}</label>
               <select id="nav-start" className="select" value={start} onChange={(e) => setStart(e.target.value)}>
                 {ROOMS.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
               </select>
             </div>
             <div className="field">
-              <label htmlFor="nav-dest">{NAV_UI.destLabel}</label>
+              <label htmlFor="nav-dest">{NAV_UI.destLabel[uiLang]}</label>
               <select id="nav-dest" className="select" value={dest} onChange={(e) => setDest(e.target.value)}>
-                <option value="">{NAV_UI.destChoose}</option>
+                <option value="">{NAV_UI.destChoose[uiLang]}</option>
                 {ROOMS.filter((r) => r.id !== start).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
               </select>
             </div>
             <div style={{ display: 'flex', gap: '0.7rem', flexWrap: 'wrap' }}>
-              <button className="btn btn-ghost" onClick={reset}>{NAV_UI.reset}</button>
+              <button className="btn btn-ghost" onClick={reset}>{NAV_UI.reset[uiLang]}</button>
             </div>
           </div>
 
           <div className="field">
-            <label htmlFor="nav-lang">{NAV_UI.langLabel}</label>
+            <label htmlFor="nav-lang">{NAV_UI.langLabel[uiLang]}</label>
             <select id="nav-lang" className="select" value={lang} onChange={(e) => setLang(e.target.value)}>
               <option value="en">English</option>
               <option value="ms">Bahasa Melayu</option>
@@ -265,8 +265,8 @@ export default function NavigatorPage() {
 
           {route && route.length > 1 && !guided && (
             <div style={{ display: 'flex', gap: '0.7rem', flexWrap: 'wrap', marginBottom: '1rem' }}>
-              <button className="btn btn-primary btn-lg" onClick={startGuided}>{NAV_UI.startNav}</button>
-              <button className="btn btn-secondary" onClick={speakDirections}>{NAV_UI.fullRoute}</button>
+              <button className="btn btn-primary btn-lg" onClick={startGuided}>{NAV_UI.startNav[uiLang]}</button>
+              <button className="btn btn-secondary" onClick={speakDirections}>{NAV_UI.fullRoute[uiLang]}</button>
             </div>
           )}
 
@@ -283,29 +283,29 @@ export default function NavigatorPage() {
               </div>
               <p style={{ fontWeight: 700, fontSize: '1.15rem' }}>{sentenceFor(steps[stepIdx])}</p>
               <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', marginTop: '0.6rem' }}>
-                {stepIdx > 0 && <button className="btn btn-secondary" onClick={prevStep}>{NAV_UI.prev}</button>}
-                <button className="btn btn-ghost" onClick={() => speakStep(stepIdx)}>{NAV_UI.repeat}</button>
+                {stepIdx > 0 && <button className="btn btn-secondary" onClick={prevStep}>{NAV_UI.prev[uiLang]}</button>}
+                <button className="btn btn-ghost" onClick={() => speakStep(stepIdx)}>{NAV_UI.repeat[uiLang]}</button>
                 {stepIdx < steps.length - 1
-                  ? <button className="btn btn-primary" onClick={nextStep}>{NAV_UI.next}</button>
-                  : <button className="btn btn-primary" onClick={() => { setGuided(false); setStepIdx(0); }}>{NAV_UI.arrived}</button>}
+                  ? <button className="btn btn-primary" onClick={nextStep}>{NAV_UI.next[uiLang]}</button>
+                  : <button className="btn btn-primary" onClick={() => { setGuided(false); setStepIdx(0); }}>{NAV_UI.arrived[uiLang]}</button>}
               </div>
               <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', marginTop: '0.6rem' }}>
-                <button className="btn btn-ghost" onClick={() => { tts.stop(); setRecovering(true); }}>{NAV_UI.imLost}</button>
-                <button className="btn btn-ghost" onClick={speakAll}>{NAV_UI.fullRoute}</button>
+                <button className="btn btn-ghost" onClick={() => { tts.stop(); setRecovering(true); }}>{NAV_UI.imLost[uiLang]}</button>
+                <button className="btn btn-ghost" onClick={speakAll}>{NAV_UI.fullRoute[uiLang]}</button>
               </div>
             </div>
           )}
 
           {recovering && (
             <div className="notice" style={{ marginTop: '0.8rem', borderColor: '#fde68a', background: '#fffbeb', color: '#92400e' }}>
-              <p style={{ fontWeight: 700 }}>{NAV_UI.lostTitle}</p>
+              <p style={{ fontWeight: 700 }}>{NAV_UI.lostTitle[uiLang]}</p>
               <select className="select" value={recoverAt} onChange={(e) => setRecoverAt(e.target.value)}>
-                <option value="">{NAV_UI.destChoose}</option>
+                <option value="">{NAV_UI.destChoose[uiLang]}</option>
                 {ROOMS.filter((r) => r.id !== start).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
               </select>
               <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
-                <button className="btn btn-primary" disabled={!recoverAt} onClick={() => recoverFrom(recoverAt)}>{NAV_UI.lostConfirm}</button>
-                <button className="btn btn-ghost" onClick={() => setRecovering(false)}>{NAV_UI.lostCancel}</button>
+                <button className="btn btn-primary" disabled={!recoverAt} onClick={() => recoverFrom(recoverAt)}>{NAV_UI.lostConfirm[uiLang]}</button>
+                <button className="btn btn-ghost" onClick={() => setRecovering(false)}>{NAV_UI.lostCancel[uiLang]}</button>
               </div>
             </div>
           )}
@@ -325,7 +325,7 @@ export default function NavigatorPage() {
             </div>
           )}
           {dest && route && route.length === 1 && (
-            <div className="notice">{NAV_UI.youAreHere}</div>
+            <div className="notice">{NAV_UI.youAreHere[uiLang]}</div>
           )}
         </div>
       </div>
