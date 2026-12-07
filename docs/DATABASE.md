@@ -25,9 +25,9 @@ Readable by the patient, admins, and approved linked caregivers.
 `userId, name, createdAt`
 
 ### familyLinks/{caregiverUid_patientUid}
-`caregiverUid, patientUid, status: "pending" | "approved" | "revoked", relationship?, createdAt`
+`caregiverUid, patientUid, status: "pending" | "active" | "rejected" | "revoked", relationship?, permissions{}, createdAt`
 Only the **patient** may set status (consent gate). Caregivers gain patient
-read access only while status = `approved`.
+read access only while status = `active`.
 
 ### clinics/{clinicId}
 `name, address, phone, isDemoData, createdAt`
@@ -77,10 +77,53 @@ Firebase console link when a query first runs):
 - `notifications`: composite (recipientUid ASC, createdAt DESC)
 - `queues`: single-field (clinicId ASC, date DESC) — automatic
 
+## Family Bridge & Clinic Assistance collections (Phase 7+)
+
+### familyInvitations/{invId}
+`code, patientUid, status: "pending", expiresAt, used, usedBy?, usedAt?` — single-use,
+15-minute expiry; created and consumed only by the backend.
+
+### assistanceRequests/{reqId}
+`patientUid, recipients[], type, message, status: "pending" | "acknowledged" | "in_progress" |
+"completed" | "cancelled", response?, createdAt` — created/updated only by the backend.
+Subcollections:
+- `messages/{msgId}`: `senderUid, senderRole, senderName, text, translation?, language,
+  readBy[], legacy?` — backend-only writes.
+- `permissionRequests/{prId}`: `caregiverUid, operation, status: "pending" | "approved" |
+  "declined", createdAt, respondedAt?` — approval is transactional (single-decision).
+- `temporaryPermissions/{caregiverUid_operation}`: `caregiverUid, operation,
+  status: "active" | "used" | "expired" | "revoked", grantedAt, expiresAt, usedAt?`.
+  Duration: default 24h, server-capped at 72h; booking permissions are SINGLE-USE and
+  consumed atomically inside the booking transaction.
+
+### clinicAssistanceRequests/{reqId} (Human Assistance)
+`patientUid, patientName, category, message, language, status, assignedStaffUid?,
+assignedStaffName?, createdAt` + `messages/{msgId}`, `temporaryPermissions/*`,
+`audit/{auditId}` subcollections. Staff are gated on the `admin:true` custom claim;
+acceptance is transactional (no double-assign).
+
+### callbackRequests/{cbId}, staffAvailability/{uid}, clinicContactSettings/{id}
+Callback queue, staff presence, and clinic contact details — backend-managed.
+
+### taskContext/{uid}
+Per-user conversation task context (30-minute TTL), best-effort; never authorises writes.
+
+### familyActivityLogs/{logId}
+Append-only audit trail for caregiver actions on patient data. Client read/write: denied.
+
+## Appointment booking rules (per-doctor model)
+
+- A doctor+date+time pair is the booking resource: two doctors MAY see patients at the
+  same time; the same doctor cannot be double-booked.
+- A patient cannot hold two confirmed appointments at the same date+time.
+- All rules are enforced inside the booking/rescheduling transaction (works across
+  multiple server instances); availability pre-checks use the identical model.
+- Impossible calendar dates (e.g. Feb 30, non-leap Feb 29) are rejected at parse time.
+
 ## Security model summary
 
 1. Frontend route guards = UX only. Real enforcement = these rules + backend ID-token verification (`server/firebaseAdmin.js`).
 2. Self-registration can create only `patient` or `caregiver` roles; `users` update rules forbid touching `role/uid/email`.
 3. Admin custom claim `admin:true` is set exclusively by `server/scripts/createAdmin.js`.
-4. Caregiver access to patient data requires an `approved` familyLink created by the patient.
+4. Caregiver access to patient data requires an `active` familyLink approved by the patient.
 5. Unknown collections are denied by the catch-all rule.
