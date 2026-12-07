@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { LANGUAGES, useApp } from '../../context/AppContext';
 import { useAuth } from '../../context/AuthContext';
+import { tFor } from '../../i18n/strings';
 
 export default function ProfilePage() {
   const { language, setLanguage } = useApp();
   const { user, profile, updateMyProfile, logout, demoMode } = useAuth();
+  const t = tFor(language);
   const [name, setName] = useState(user?.name || '');
   const [phone, setPhone] = useState('');
   const [saved, setSaved] = useState(false);
@@ -44,7 +46,7 @@ export default function ProfilePage() {
 
   return (
     <div className="page" style={{ maxWidth: 560 }}>
-      <div className="page-title"><span style={{ fontSize: '1.8rem' }}>👤</span><h1>Profile & Settings</h1></div>
+      <div className="page-title"><span style={{ fontSize: '1.8rem' }}>👤</span><h1>{t('profile.title')}</h1></div>
 
       <div className="card" style={{ marginBottom: '1.2rem' }}>
         <div className="person-card" style={{ boxShadow: 'none', padding: 0, marginBottom: '0.6rem' }}>
@@ -63,15 +65,15 @@ export default function ProfilePage() {
 
       <form className="card" onSubmit={save} style={{ marginBottom: '1.2rem' }}>
         <div className="field">
-          <label htmlFor="pname">Display name</label>
+          <label htmlFor="pname">{t('profile.name')}</label>
           <input id="pname" className="input" value={name} onChange={(e) => setName(e.target.value)} />
         </div>
         <div className="field">
-          <label htmlFor="pphone">Phone number</label>
+          <label htmlFor="pphone">{t('login.password') === '密码' ? '电话号码' : 'Phone number'}</label>
           <input id="pphone" className="input" type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder={user?.email ? '012-345 6789' : ''} />
         </div>
         <div className="field">
-          <label htmlFor="plang">Preferred language</label>
+          <label htmlFor="plang">{t('profile.language')}</label>
           <select id="plang" className="select" value={language || 'en'} onChange={(e) => setLanguage(e.target.value)}>
             {LANGUAGES.map((l) => (
               <option key={l.code} value={l.code}>{l.native} ({l.enName})</option>
@@ -80,16 +82,16 @@ export default function ProfilePage() {
         </div>
         {error && <p style={{ color: 'var(--danger)', fontWeight: 600 }} role="alert">{error}</p>}
         <button className="btn btn-primary" type="submit" disabled={busy}>
-          {busy ? 'Saving…' : '💾 Save changes'}
+          {busy ? t('common.loading') : `💾 ${t('common.confirm')}`}
         </button>
-        {saved && <span className="badge badge-ok" style={{ marginLeft: 12 }}>Saved ✓</span>}
+        {saved && <span className="badge badge-ok" style={{ marginLeft: 12 }}>{t('profile.saved')}</span>}
       </form>
 
       <div className="card" style={{ marginBottom: '1.2rem' }}>
-        <h3>Account</h3>
+        <h3>{t('nav.profile')}</h3>
         <div className="list-item" style={{ boxShadow: 'none', padding: '0.6rem 0' }}>
-          <div className="body"><div className="title">Log out</div><div className="sub">Sign out of CareLingo on this device.</div></div>
-          <button className="btn btn-secondary" onClick={logout}>Log out</button>
+          <div className="body"><div className="title">{t('common.logOut')}</div><div className="sub">Sign out of CareLingo on this device.</div></div>
+          <button className="btn btn-secondary" onClick={logout}>{t('common.logOut')}</button>
         </div>
         <div className="list-item" style={{ boxShadow: 'none', padding: '0.6rem 0' }}>
           <div className="body"><div className="title">Delete my data</div><div className="sub">Remove all personal data (Phase 9 security feature).</div></div>

@@ -3,11 +3,15 @@ import DemoBanner from '../../components/DemoBanner';
 import { db, firebaseReady } from '../../firebase/config';
 import { collection, query, where, orderBy, onSnapshot } from 'firebase/firestore';
 import { useAuth } from '../../context/AuthContext';
+import { useApp } from '../../context/AppContext';
+import { tFor } from '../../i18n/strings';
 
 const fmt = (a) => `${a.date} · ${a.time}`;
 
 export default function AppointmentsPage() {
   const { user } = useAuth();
+  const { language } = useApp();
+  const t = tFor(language);
   const [upcoming, setUpcoming] = useState([]);
   const [past, setPast] = useState([]);
   const [loading, setLoading] = useState(firebaseReady);
@@ -33,22 +37,22 @@ export default function AppointmentsPage() {
 
   return (
     <div className="page" style={{ maxWidth: 640 }}>
-      <div className="page-title"><span style={{ fontSize: '1.8rem' }}>📅</span><h1>My Appointments</h1></div>
+      <div className="page-title"><span style={{ fontSize: '1.8rem' }}>📅</span><h1>{t('bookings.title')}</h1></div>
       {firebaseReady ? (
         <div className="notice" style={{ marginBottom: '1.2rem' }}>🗄️ Live from your CareLingo account (fictional demo clinic).</div>
       ) : (
         <DemoBanner>Firebase not configured — live appointment data needs sign-in.</DemoBanner>
       )}
       {error && <div className="notice" style={{ borderColor: '#fecaca', background: '#fef2f2', color: '#b91c1c' }}>⚠️ {error}</div>}
-      {loading && <div className="card empty-state">⏳ Loading…</div>}
+      {loading && <div className="card empty-state">⏳ {t('common.loading')}</div>}
 
       {!loading && (
         <>
-          <h2 style={{ fontSize: '1.2rem' }}>Upcoming</h2>
+          <h2 style={{ fontSize: '1.2rem' }}>{t('nav.bookings')}</h2>
           {upcoming.length === 0 ? (
             <div className="card empty-state">
               <div className="big">📅</div>
-              <p>No upcoming appointments. Ask the AI receptionist to book one — just say the date and time!</p>
+              <p>{t('bookings.none')}</p>
             </div>
           ) : (
             <div className="grid" style={{ gap: '0.8rem', marginBottom: '1.6rem' }}>
@@ -58,7 +62,7 @@ export default function AppointmentsPage() {
                   <div className="body">
                     <div className="title">{a.doctorName || 'Doctor'} — {a.department || 'General'}</div>
                     <div className="sub">{fmt(a)}</div>
-                    <div className="sub">🔖 Ref: {a.reference}</div>
+                    <div className="sub">🔖 {t('bookings.reference')}: {a.reference}</div>
                   </div>
                   <span className="badge badge-ok">{a.status}</span>
                 </div>
@@ -66,9 +70,9 @@ export default function AppointmentsPage() {
             </div>
           )}
 
-          <h2 style={{ fontSize: '1.2rem' }}>History</h2>
+          <h2 style={{ fontSize: '1.2rem' }}>{t('help.history')}</h2>
           {past.length === 0 ? (
-            <div className="card empty-state"><div className="big">🗂️</div><p>No past appointments yet.</p></div>
+            <div className="card empty-state"><div className="big">🗂️</div><p>{t('notif.none')}</p></div>
           ) : (
             <div className="grid" style={{ gap: '0.8rem' }}>
               {past.map((a) => (
@@ -77,7 +81,7 @@ export default function AppointmentsPage() {
                   <div className="body">
                     <div className="title">{a.doctorName || 'Doctor'} — {a.department || 'General'}</div>
                     <div className="sub">{fmt(a)}</div>
-                    <div className="sub">🔖 Ref: {a.reference}</div>
+                    <div className="sub">🔖 {t('bookings.reference')}: {a.reference}</div>
                   </div>
                   <span className={`badge ${a.status === 'cancelled' ? 'badge-warn' : ''}`}>{a.status}</span>
                 </div>

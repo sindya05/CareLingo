@@ -4,6 +4,7 @@ import { collection, doc, onSnapshot, query, where } from 'firebase/firestore';
 import { useAuth } from '../../context/AuthContext';
 import { useApp } from '../../context/AppContext';
 import { useCareLingoTts, useVoiceInput } from '../../hooks/useCareLingoVoice';
+import { tFor } from '../../i18n/strings';
 
 /**
  * Help & Human Assistance — real human-to-human clinic support (not the AI receptionist).
@@ -39,6 +40,7 @@ function timeAgo(ts) {
 export default function HelpPage() {
   const { user } = useAuth();
   const { language } = useApp();
+  const t = tFor(language);
   const tts = useCareLingoTts({ language: language || 'en' });
   const voice = useVoiceInput({
     language: language || 'en',
@@ -172,13 +174,13 @@ export default function HelpPage() {
 
   return (
     <div className="page" style={{ maxWidth: 640 }}>
-      <div className="page-title"><span style={{ fontSize: '1.8rem' }}>🙋</span><h1>Help & Human Assistance</h1></div>
+      <div className="page-title"><span style={{ fontSize: '1.8rem' }}>🙋</span><h1>{t('help.title')}</h1></div>
 
       {/* Clear distinction between AI receptionist, human staff, and Family Bridge */}
       <div className="notice" style={{ marginBottom: '1rem', fontSize: '0.92rem' }}>
-        🤖 <strong>AI Receptionist</strong> answers instantly (home page → Talk).<br />
-        🙋 <strong>This page</strong> connects you to <strong>real clinic staff</strong> — a human, not AI.<br />
-        👨‍👩‍👧 <strong>Family Bridge</strong> (separate page) is for your own family members.
+        🤖 <strong>AI Receptionist</strong> {t('help.aiNote')} (home page → Talk).<br />
+        🙋 <strong>{t('help.title')}</strong> {t('help.notAI')}<br />
+        👨‍👩‍👧 <strong>{t('fb.title')}</strong> {t('help.familyNote')}
       </div>
 
       {view === 'menu' && (
@@ -204,16 +206,16 @@ export default function HelpPage() {
 
           <div className="grid grid-2" style={{ marginBottom: '1rem' }}>
             <button className="lang-card" style={{ fontSize: '1rem', padding: '1rem' }} onClick={() => setView('chat')}>
-              💬 <strong>Live Chat</strong><br /><span style={{ fontSize: '0.85rem', color: 'var(--muted)' }}>Chat with clinic staff</span>
+              💬 <strong>{t('help.liveChat')}</strong><br /><span style={{ fontSize: '0.85rem', color: 'var(--muted)' }}>{t('help.chatWithStaff')}</span>
             </button>
             <button className="lang-card" style={{ fontSize: '1rem', padding: '1rem' }} onClick={() => setShowCallConfirm(true)}>
-              📞 <strong>Call Clinic</strong><br /><span style={{ fontSize: '0.85rem', color: 'var(--muted)' }}>Open your phone dialler</span>
+              📞 <strong>{t('help.callClinic')}</strong><br /><span style={{ fontSize: '0.85rem', color: 'var(--muted)' }}>{t('help.openDialler')}</span>
             </button>
             <button className="lang-card" style={{ fontSize: '1rem', padding: '1rem' }} onClick={() => setView('callback')}>
-              📲 <strong>Request a Callback</strong><br /><span style={{ fontSize: '0.85rem', color: 'var(--muted)' }}>Staff will phone you back</span>
+              📲 <strong>{t('help.callback')}</strong><br /><span style={{ fontSize: '0.85rem', color: 'var(--muted)' }}>{t('help.staffCall')}</span>
             </button>
             <button className="lang-card" style={{ fontSize: '1rem', padding: '1rem' }} onClick={() => setView('history')}>
-              📋 <strong>My History</strong><br /><span style={{ fontSize: '0.85rem', color: 'var(--muted)' }}>Past assistance requests</span>
+              📋 <strong>{t('help.history')}</strong><br /><span style={{ fontSize: '0.85rem', color: 'var(--muted)' }}>{t('help.pastRequests')}</span>
             </button>
           </div>
 

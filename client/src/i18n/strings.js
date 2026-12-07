@@ -1,0 +1,219 @@
+/**
+ * CareLingo patient-interface translations — English, Bahasa Melayu, Tamil, Mandarin.
+ * Keys are stable identifiers; en values double as fallbacks for missing keys.
+ * Voice (TTS) strings reuse the same text so spoken output matches the display.
+ */
+export const LANGUAGES = [
+  ['en', 'English', 'English'],
+  ['ms', 'Bahasa Melayu', 'Bahasa Melayu'],
+  ['ta', 'தமிழ்', 'Tamil'],
+  ['zh', '中文', 'Mandarin'],
+];
+
+const T = {
+  // Splash / language select
+  'splash.tagline': {
+    en: 'Healthcare begins with your voice.',
+    ms: 'Penjagaan kesihatan bermula dengan suara anda.',
+    ta: 'சுகாதார சேவை உங்கள் குரலில் தொடங்குகிறது.',
+    zh: '医疗保健从您的声音开始。',
+  },
+  'splash.getStarted': {
+    en: 'Get Started →', ms: 'Mula →', ta: 'தொடங்கு →', zh: '开始 →',
+  },
+  'lang.choose': {
+    en: 'Choose your language',
+    ms: 'Pilih bahasa anda',
+    ta: 'உங்கள் மொழியைத் தேர்ந்தெடுக்கவும்',
+    zh: '选择您的语言',
+  },
+  'lang.continue': {
+    en: 'Continue', ms: 'Teruskan', ta: 'தொடரவும்', zh: '继续',
+  },
+  'lang.canChangeLater': {
+    en: 'You can change this anytime in Profile.',
+    ms: 'Anda boleh menukar ini bila-bila masa dalam Profil.',
+    ta: 'இதை எப்போது வேண்டுமானாலும் சுயவிவரத்தில் மாற்றலாம்.',
+    zh: '您可以随时在“个人资料”中更改。',
+  },
+
+  // Login
+  'login.welcome': {
+    en: 'Welcome back',
+    ms: 'Selamat kembali',
+    ta: 'மீண்டும் வருக',
+    zh: '欢迎回来',
+  },
+  'login.subtitle': {
+    en: 'Patient and family portals — administrators use a separate login.',
+    ms: 'Portal pesakit dan keluarga — pentadbir menggunakan log masuk berasingan.',
+    ta: 'நோயாளி மற்றும் குடும்ப தளங்கள் — நிர்வாகிகள் தனித்த உள்நுழைவைப் பயன்படுத்துகிறார்கள்.',
+    zh: '患者与家庭门户 — 管理员使用单独的登录。',
+  },
+  'login.iam': { en: 'I am a…', ms: 'Saya seorang…', ta: 'நான்…', zh: '我是……' },
+  'login.patient': { en: 'Patient', ms: 'Pesakit', ta: 'நோயாளி', zh: '患者' },
+  'login.familyMember': { en: 'Family member', ms: 'Ahli keluarga', ta: 'குடும்ப உறுப்பினர்', zh: '家庭成员' },
+  'login.email': { en: 'Email', ms: 'E-mel', ta: 'மின்னஞ்சல்', zh: '电子邮件' },
+  'login.password': { en: 'Password', ms: 'Kata laluan', ta: 'கடவுச்சொல்', zh: '密码' },
+  'login.logIn': { en: 'Log In', ms: 'Log Masuk', ta: 'உள்நுழைக', zh: '登录' },
+  'login.createAccount': { en: 'Create account', ms: 'Buat akaun', ta: 'கணக்கை உருவாக்கு', zh: '创建账户' },
+  'login.forgotPassword': { en: 'Forgot password?', ms: 'Lupa kata laluan?', ta: 'கடவுச்சொல்லை மறந்தீர்களா?', zh: '忘记密码？' },
+  'login.clinicStaff': {
+    en: 'Clinic staff? Use the',
+    ms: 'Staf klinik? Gunakan',
+    ta: 'கிளினிக் ஊழியரா? பயன்படுத்துங்கள்',
+    zh: '诊所员工？请使用',
+  },
+  'login.adminLogin': { en: 'Administrator Login', ms: 'Log Masuk Pentadbir', ta: 'நிர்வாகி உள்நுழைவு', zh: '管理员登录' },
+  'login.wrongPortal': {
+    en: 'This account is registered as',
+    ms: 'Akaun ini didaftarkan sebagai',
+    ta: 'இந்தக் கணக்கு பதிவு செய்யப்பட்டது',
+    zh: '此账户注册为',
+  },
+  'login.useCorrectPortal': {
+    en: '— please use the correct portal.',
+    ms: '— sila gunakan portal yang betul.',
+    ta: '— சரியான தளத்தைப் பயன்படுத்துங்கள்.',
+    zh: '— 请使用正确的门户。',
+  },
+
+  // Common
+  'common.logOut': { en: 'Log out', ms: 'Log keluar', ta: 'வெளியேறு', zh: '退出' },
+  'common.loading': { en: 'Loading…', ms: 'Memuatkan…', ta: 'ஏற்றுகிறது…', zh: '加载中……' },
+  'common.back': { en: 'Back', ms: 'Kembali', ta: 'பின்செல்', zh: '返回' },
+  'common.send': { en: 'Send', ms: 'Hantar', ta: 'அனுப்பு', zh: '发送' },
+  'common.confirm': { en: 'Confirm', ms: 'Sahkan', ta: 'உறுதிப்படுத்து', zh: '确认' },
+  'common.cancel': { en: 'Cancel', ms: 'Batal', ta: 'ரத்து', zh: '取消' },
+  'common.patientPortal': { en: 'Patient Portal', ms: 'Portal Pesakit', ta: 'நோயாளி தளம்', zh: '患者门户' },
+  'common.familyPortal': { en: 'Family Portal', ms: 'Portal Keluarga', ta: 'குடும்ப தளம்', zh: '家庭门户' },
+
+  // Bottom nav / patient nav
+  'nav.home': { en: 'Home', ms: 'Utama', ta: 'முகப்பு', zh: '首页' },
+  'nav.talk': { en: 'Talk', ms: 'Bercakap', ta: 'பேசு', zh: '语音' },
+  'nav.queue': { en: 'Queue', ms: 'Giliran', ta: 'வரிசை', zh: '排队' },
+  'nav.bookings': { en: 'Bookings', ms: 'Tempahan', ta: 'முன்பதிவுகள்', zh: '预约' },
+  'nav.profile': { en: 'Profile', ms: 'Profil', ta: 'சுயவிவரம்', zh: '个人资料' },
+
+  // Patient home
+  'home.hello': { en: 'Hello', ms: 'Hai', ta: 'வணக்கம்', zh: '您好' },
+  'home.tapMicrophone': {
+    en: 'Tap the microphone below and just speak — no perfect sentences needed.',
+    ms: 'Tekan mikrofon di bawah dan bercakap sahaja — ayat tak perlu sempurna.',
+    ta: 'கீழே உள்ள மைக்கைத் தட்டி பேசுங்கள் — சரியான வாக்கியங்கள் தேவையில்லை.',
+    zh: '点击下面的麦克风直接说话 — 不需要完整的句子。',
+  },
+  'home.talkToAI': {
+    en: 'Talk to AI Receptionist',
+    ms: 'Bercakap dengan AI',
+    ta: 'AI உதவியாளரிடம் பேசுங்கள்',
+    zh: '与 AI 接待员交谈',
+  },
+  'home.whatToDo': {
+    en: 'What would you like to do?',
+    ms: 'Apa yang anda mahu buat?',
+    ta: 'என்ன செய்ய விரும்புகிறீர்கள்?',
+    zh: '您想做什么？',
+  },
+  'qa.talkToAI': { en: 'Talk to AI', ms: 'Bercakap AI', ta: 'AI பேசு', zh: 'AI 语音' },
+  'qa.bookAppointment': { en: 'Book Appointment', ms: 'Buat Temu Janji', ta: 'முன்பதிவு', zh: '预约' },
+  'qa.myQueue': { en: 'My Queue', ms: 'Giliran Saya', ta: 'என் வரிசை', zh: '我的排队' },
+  'qa.scanCard': { en: 'Scan Card', ms: 'Imbas Kad', ta: 'கார்டு ஸ்கேன்', zh: '扫描卡片' },
+  'qa.navigation': { en: 'Hospital Navigation', ms: 'Navigasi Hospital', ta: 'மருத்துவமனை வழிசெலுத்தல்', zh: '医院导航' },
+  'qa.familyBridge': { en: 'Family Bridge', ms: 'Jambatan Keluarga', ta: 'குடும்ப பாலம்', zh: '家庭桥梁' },
+  'qa.humanAssistance': { en: 'Human Assistance', ms: 'Bantuan Manusia', ta: 'மனித உதவி', zh: '人工协助' },
+
+  // Queue
+  'queue.title': { en: 'My Queue Number', ms: 'Nombor Giliran Saya', ta: 'என் வரிசை எண்', zh: '我的排队号码' },
+  'queue.notInQueue': {
+    en: 'You are not in the queue yet.',
+    ms: 'Anda belum dalam giliran.',
+    ta: 'நீங்கள் இன்னும் வரிசையில் இல்லை.',
+    zh: '您还没有排队。',
+  },
+  'queue.checkIn': { en: 'Check in', ms: 'Daftar masuk', ta: 'பதிவு செய்க', zh: '签到' },
+  'queue.nowServing': { en: 'Now serving', ms: 'Sedang dilayan', ta: 'இப்போது வழங்கப்படுகிறது', zh: '正在服务' },
+  'queue.ahead': {
+    en: 'patient(s) ahead of you',
+    ms: 'pesakit di hadapan anda',
+    ta: 'நோயாளிகள் உங்களுக்கு முன்',
+    zh: '位患者排在您前面',
+  },
+
+  // Bookings
+  'bookings.title': { en: 'My Bookings', ms: 'Tempahan Saya', ta: 'என் முன்பதிவுகள்', zh: '我的预约' },
+  'bookings.none': {
+    en: 'No appointments yet. Book one with the AI receptionist or the booking form.',
+    ms: 'Tiada temu janji lagi. Tempah dengan AI atau borang tempahan.',
+    ta: 'இன்னும் முன்பதிவு இல்லை. AI அல்லது முன்பதிவு படிவத்தைப் பயன்படுத்துங்கள்.',
+    zh: '还没有预约。请使用 AI 接待员或预约表单。',
+  },
+  'bookings.new': { en: 'Book new appointment', ms: 'Tempah temu janji baru', ta: 'புதிய முன்பதிவு', zh: '新的预约' },
+  'bookings.reference': { en: 'Reference', ms: 'Rujukan', ta: 'குறிப்பு', zh: '编号' },
+  'bookings.cancel': { en: 'Cancel appointment', ms: 'Batalkan temu janji', ta: 'முன்பதிவை ரத்து செய்', zh: '取消预约' },
+  'bookings.reschedule': { en: 'Reschedule', ms: 'Tukar masa', ta: 'நேரம் மாற்று', zh: '改期' },
+
+  // Profile
+  'profile.title': { en: 'My Profile', ms: 'Profil Saya', ta: 'என் சுயவிவரம்', zh: '我的个人资料' },
+  'profile.language': { en: 'Language', ms: 'Bahasa', ta: 'மொழி', zh: '语言' },
+  'profile.name': { en: 'Name', ms: 'Nama', ta: 'பெயர்', zh: '姓名' },
+  'profile.saved': { en: 'Saved ✓', ms: 'Disimpan ✓', ta: 'சேமிக்கப்பட்டது ✓', zh: '已保存 ✓' },
+
+  // Notifications
+  'notif.title': { en: 'Notifications', ms: 'Pemberitahuan', ta: 'அறிவிப்புகள்', zh: '通知' },
+  'notif.none': { en: 'No notifications yet.', ms: 'Tiada pemberitahuan lagi.', ta: 'இன்னும் அறிவிப்புகள் இல்லை.', zh: '暂无通知。' },
+
+  // Help page
+  'help.title': { en: 'Help & Human Assistance', ms: 'Bantuan & Bantuan Manusia', ta: 'உதவி & மனித உதவி', zh: '帮助与人工协助' },
+  'help.aiNote': { en: 'answers instantly', ms: 'menjawab serta-merta', ta: 'உடனடியாக பதிலளிக்கும்', zh: '即时回答' },
+  'help.notAI': {
+    en: 'connects you to real clinic staff — a human, not AI.',
+    ms: 'menghubungkan anda dengan staf klinik sebenar — manusia, bukan AI.',
+    ta: 'உண்மையான கிளினிக் ஊழியர்களுடன் உங்களை இணைக்கிறது — மனிதர், AI அல்ல.',
+    zh: '为您连接真正的诊所员工 — 是人，不是 AI。',
+  },
+  'help.familyNote': {
+    en: '(separate page) is for your own family members.',
+    ms: '(halaman berasingan) adalah untuk ahli keluarga anda.',
+    ta: '(தனிப்பக்கம்) உங்கள் குடும்ப உறுப்பினர்களுக்கு.',
+    zh: '（独立页面）是给您自己的家庭成员的。',
+  },
+  'help.liveChat': { en: 'Live Chat', ms: 'Sembang Langsung', ta: 'நேரடி அரட்டை', zh: '实时聊天' },
+  'help.chatWithStaff': { en: 'Chat with clinic staff', ms: 'Semban dengan staf klinik', ta: 'கிளினிக் ஊழியர்களுடன் அரட்டை', zh: '与诊所员工聊天' },
+  'help.callClinic': { en: 'Call Clinic', ms: 'Telefon Klinik', ta: 'கிளினிக்கை அழைக்க', zh: '致电诊所' },
+  'help.openDialler': { en: 'Open your phone dialler', ms: 'Buka pendail telefon', ta: 'உங்கள் ஃபோன் டயலரைத் திறக்கவும்', zh: '打开手机拨号器' },
+  'help.callback': { en: 'Request a Callback', ms: 'Minta Panggilan Balik', ta: 'திரும்ப அழைப்பு கோருக', zh: '请求回电' },
+  'help.staffCall': { en: 'Staff will phone you back', ms: 'Staf akan menghubungi anda', ta: 'ஊழியர்கள் உங்களை அழைப்பார்கள்', zh: '员工会回电给您' },
+  'help.history': { en: 'My History', ms: 'Sejarah Saya', ta: 'என் வரலாறு', zh: '我的记录' },
+  'help.pastRequests': { en: 'Past assistance requests', ms: 'Permintaan bantuan lepas', ta: 'முந்தைய உதவி கோரிக்கைகள்', zh: '过去的协助请求' },
+
+  // Family Bridge basics
+  'fb.title': { en: 'Family Bridge', ms: 'Jambatan Keluarga', ta: 'குடும்ப பாலம்', zh: '家庭桥梁' },
+  'fb.myFamily': { en: 'My family members', ms: 'Ahli keluarga saya', ta: 'என் குடும்ப உறுப்பினர்கள்', zh: '我的家庭成员' },
+  'fb.askForHelp': { en: 'Ask my family for help', ms: 'Minta bantuan keluarga', ta: 'குடும்பத்திடம் உதவி கேளுங்கள்', zh: '请家人帮忙' },
+  'fb.myRequests': { en: 'My help requests', ms: 'Permintaan bantuan saya', ta: 'என் உதவி கோரிக்கைகள்', zh: '我的求助请求' },
+
+  // Appointment slots / booking
+  'book.title': { en: 'Book an Appointment', ms: 'Buat Temu Janji', ta: 'முன்பதிவு செய்யுங்கள்', zh: '预约' },
+  'book.date': { en: 'Date', ms: 'Tarikh', ta: 'தேதி', zh: '日期' },
+  'book.time': { en: 'Time', ms: 'Masa', ta: 'நேரம்', zh: '时间' },
+  'book.doctor': { en: 'Doctor', ms: 'Doktor', ta: 'மருத்துவர்', zh: '医生' },
+  'book.confirmMsg': { en: 'Please check the details above, then press Confirm.', ms: 'Sila semak butiran di atas, kemudian tekan Sahkan.', ta: 'மேலே உள்ள விவரங்களைச் சரிபார்த்து உறுதிப்படுத்தவும்.', zh: '请核对以上信息，然后按“确认”。' },
+
+  // Statuses
+  'status.waiting': { en: 'Waiting for reply', ms: 'Menunggu jawapan', ta: 'பதிலுக்காக காத்திருக்கிறது', zh: '等待回复' },
+  'status.inProgress': { en: 'In progress', ms: 'Sedang diproses', ta: 'செயல்படுகிறது', zh: '处理中' },
+  'status.completed': { en: 'Completed', ms: 'Selesai', ta: 'முடிந்தது', zh: '已完成' },
+  'status.cancelled': { en: 'Cancelled', ms: 'Dibatalkan', ta: 'ரத்து செய்யப்பட்டது', zh: '已取消' },
+  'status.resolved': { en: 'Resolved', ms: 'Selesai', ta: 'தீர்க்கப்பட்டது', zh: '已解决' },
+  'status.staffJoined': { en: 'Staff joined', ms: 'Staf menyertai', ta: 'ஊழியர் சேர்ந்தார்', zh: '员工已加入' },
+  'status.waitingStaff': { en: 'Waiting for staff', ms: 'Menunggu staf', ta: 'ஊழியரை எதிர்பார்க்கிறது', zh: '等待员工' },
+};
+
+/** Translate a key into the given language (falls back to English, then the key). */
+export function tFor(language) {
+  const lang = LANGUAGES.some(([code]) => code === language) ? language : 'en';
+  return (key) => (T[key]?.[lang] ?? T[key]?.en ?? key);
+}
+
+export default T;

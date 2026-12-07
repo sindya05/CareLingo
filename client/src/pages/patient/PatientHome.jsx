@@ -3,33 +3,35 @@ import Receptionist from '../../components/Receptionist';
 import Icon from '../../components/Icon';
 import { useApp } from '../../context/AppContext';
 import { useAuth } from '../../context/AuthContext';
-
-const shortcuts = [
-  { to: '/app/receptionist', icon: 'mic', label: 'Talk to AI' },
-  { to: '/app/book', icon: 'calendar', label: 'Book Appointment' },
-  { to: '/app/queue', icon: 'queue', label: 'My Queue' },
-  { to: '/app/scan', icon: 'scan', label: 'Scan Card' },
-  { to: '/app/navigator', icon: 'compass', label: 'Hospital Navigation' },
-  { to: '/app/family', icon: 'family', label: 'Family Bridge' },
-  { to: '/app/help', icon: 'help', label: 'Human Assistance' },
-];
+import { tFor } from '../../i18n/strings';
 
 export default function PatientHome() {
-  const { userName, conversation } = useApp();
+  const { userName, conversation, language } = useApp();
   const { user } = useAuth();
   const displayName = user?.name || userName;
+  const t = tFor(language);
+
+  const shortcuts = [
+    { to: '/app/receptionist', icon: 'mic', label: t('qa.talkToAI') },
+    { to: '/app/book', icon: 'calendar', label: t('qa.bookAppointment') },
+    { to: '/app/queue', icon: 'queue', label: t('qa.myQueue') },
+    { to: '/app/scan', icon: 'scan', label: t('qa.scanCard') },
+    { to: '/app/navigator', icon: 'compass', label: t('qa.navigation') },
+    { to: '/app/family', icon: 'family', label: t('qa.familyBridge') },
+    { to: '/app/help', icon: 'help', label: t('qa.humanAssistance') },
+  ];
 
   return (
     <div className="page">
       <section className="card" style={{ marginBottom: '1.4rem' }}>
         <Receptionist state="idle" size={130} />
         <div style={{ textAlign: 'center' }}>
-          <h2 style={{ marginBottom: 4 }}>Hello, {displayName}! 👋</h2>
+          <h2 style={{ marginBottom: 4 }}>{t('home.hello')}, {displayName}! 👋</h2>
           <p style={{ color: 'var(--muted)', fontSize: '1.1rem' }}>
-            Tap the microphone below and just speak — no perfect sentences needed.
+            {t('home.tapMicrophone')}
           </p>
           <Link to="/app/receptionist" className="btn btn-primary btn-lg" style={{ marginTop: '0.6rem' }}>
-            🎙️ Talk to AI Receptionist
+            🎙️ {t('home.talkToAI')}
           </Link>
         </div>
       </section>
@@ -41,7 +43,7 @@ export default function PatientHome() {
         </div>
       )}
 
-      <h2 style={{ fontSize: '1.25rem' }}>What would you like to do?</h2>
+      <h2 style={{ fontSize: '1.25rem' }}>{t('home.whatToDo')}</h2>
       <div className="grid grid-features" style={{ marginBottom: '2rem' }}>
         {shortcuts.map((s) => (
           <Link key={s.to} to={s.to} className="shortcut">

@@ -1,14 +1,18 @@
 import { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth, ROLES } from '../context/AuthContext';
+import { useApp } from '../context/AppContext';
 import Logo from '../components/Logo';
 import DemoBanner from '../components/DemoBanner';
 import PasswordInput from '../components/PasswordInput';
 import DecorativeBackground from '../components/DecorativeBackground';
+import { tFor } from '../i18n/strings';
 
 export default function Login() {
   const navigate = useNavigate();
   const { login, register, resetPassword, demoMode } = useAuth();
+  const { language } = useApp();
+  const t = tFor(language);
   const [mode, setMode] = useState('login');   // login | register | reset
   const [role, setRole] = useState(ROLES.PATIENT);
   const [form, setForm] = useState({ name: '', email: '', phone: '', password: '' });
@@ -64,7 +68,11 @@ export default function Login() {
     return err.message || 'Something went wrong. Please try again.';
   };
 
-  const title = { login: 'Welcome back', register: 'Create your account', reset: 'Reset your password' }[mode];
+  const title = {
+    login: t('login.welcome'),
+    register: mode === 'register' ? t('login.createAccount') : t('login.welcome'),
+    reset: t('login.forgotPassword'),
+  }[mode];
 
   return (
     <div className="page" style={{ maxWidth: 480 }}>
@@ -74,8 +82,8 @@ export default function Login() {
         <h1 style={{ marginTop: '0.8rem' }}>{title}</h1>
         <p style={{ color: 'var(--muted)' }}>
           {mode === 'reset'
-            ? 'Enter your account email and we will send a reset link.'
-            : 'Patient and Family portals — administrators use a separate login.'}
+            ? t('login.forgotPassword')
+            : t('login.subtitle')}
         </p>
       </div>
 
@@ -90,13 +98,13 @@ export default function Login() {
       <form className="card" onSubmit={submit}>
         {mode !== 'reset' && (
           <div className="field">
-            <label>I am a…</label>
+            <label>{t('login.iam')}</label>
             <div style={{ display: 'flex', gap: '0.6rem' }}>
               <button type="button" className={`lang-card ${role === ROLES.PATIENT ? 'selected' : ''}`} style={{ flex: 1, padding: '0.8rem' }} onClick={() => setRole(ROLES.PATIENT)}>
-                👴 Patient
+                👴 {t('login.patient')}
               </button>
               <button type="button" className={`lang-card ${role === ROLES.CAREGIVER ? 'selected' : ''}`} style={{ flex: 1, padding: '0.8rem' }} onClick={() => setRole(ROLES.CAREGIVER)}>
-                👨‍👩‍👧 Family member
+                👨‍👩‍👧 {t('login.familyMember')}
               </button>
             </div>
           </div>
@@ -109,7 +117,7 @@ export default function Login() {
           </div>
         )}
         <div className="field">
-          <label htmlFor="email">Email</label>
+          <label htmlFor="email">{t('login.email')}</label>
           <input id="email" className="input" type="email" value={form.email} onChange={update('email')} placeholder="you@example.com" autoComplete="email" />
         </div>
         {mode === 'register' && (
@@ -120,7 +128,7 @@ export default function Login() {
         )}
         {mode !== 'reset' && (
           <div className="field">
-            <label htmlFor="password">Password</label>
+            <label htmlFor="password">{t('login.password')}</label>
             <PasswordInput
               id="password"
               value={form.password}
@@ -135,24 +143,24 @@ export default function Login() {
         {info && <p style={{ color: 'var(--ok)', fontWeight: 600 }} role="status">{info}</p>}
 
         <button type="submit" className="btn btn-primary btn-lg" style={{ width: '100%' }} disabled={busy}>
-          {busy ? 'Please wait…' : mode === 'login' ? 'Log In' : mode === 'register' ? 'Register' : 'Send reset link'}
+          {busy ? t('common.loading') : mode === 'login' ? t('login.logIn') : mode === 'register' ? t('login.createAccount') : t('login.forgotPassword')}
         </button>
 
         <p style={{ textAlign: 'center', marginTop: '1rem', display: 'flex', gap: '0.5rem', justifyContent: 'center', flexWrap: 'wrap' }}>
           {mode !== 'login' && (
-            <button type="button" className="btn btn-ghost" style={{ padding: '0.4rem 1rem' }} onClick={() => { setMode('login'); setError(''); setInfo(''); }}>Log in</button>
+            <button type="button" className="btn btn-ghost" style={{ padding: '0.4rem 1rem' }} onClick={() => { setMode('login'); setError(''); setInfo(''); }}>{t('login.logIn')}</button>
           )}
           {mode !== 'register' && (
-            <button type="button" className="btn btn-ghost" style={{ padding: '0.4rem 1rem' }} onClick={() => { setMode('register'); setError(''); setInfo(''); }}>Create account</button>
+            <button type="button" className="btn btn-ghost" style={{ padding: '0.4rem 1rem' }} onClick={() => { setMode('register'); setError(''); setInfo(''); }}>{t('login.createAccount')}</button>
           )}
           {mode !== 'reset' && (
-            <button type="button" className="btn btn-ghost" style={{ padding: '0.4rem 1rem' }} onClick={() => { setMode('reset'); setError(''); setInfo(''); }}>Forgot password?</button>
+            <button type="button" className="btn btn-ghost" style={{ padding: '0.4rem 1rem' }} onClick={() => { setMode('reset'); setError(''); setInfo(''); }}>{t('login.forgotPassword')}</button>
           )}
         </p>
       </form>
 
       <div className="notice" style={{ marginTop: '1.2rem' }}>
-        🔐 Clinic staff? Use the <Link to="/admin/login">Administrator Login</Link>.
+        🔐 {t('login.clinicStaff')} <Link to="/admin/login">{t('login.adminLogin')}</Link>.
       </div>
     </div>
   );

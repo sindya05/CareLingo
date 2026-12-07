@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { LANGUAGES, useApp } from '../context/AppContext';
 import Icon from '../components/Icon';
 import DecorativeBackground from '../components/DecorativeBackground';
+import { tFor } from '../i18n/strings';
 
 // Presentation-only visuals per language: icon + soft accent colour.
 const LANGUAGES_UI = {
@@ -16,6 +17,7 @@ export default function LanguageSelect() {
   const { language, setLanguage } = useApp();
   const navigate = useNavigate();
   const [pending, setPending] = useState(null);
+  const t = tFor(pending || language);
 
   const choose = (code) => {
     setPending(code);
@@ -30,9 +32,9 @@ export default function LanguageSelect() {
     <div className="page lang-page" style={{ maxWidth: 640 }}>
       <DecorativeBackground />
       <div style={{ textAlign: 'center', marginBottom: '1.8rem' }}>
-        <h1>Choose your language</h1>
+        <h1>{t('lang.choose')}</h1>
         <p style={{ color: 'var(--muted)', fontSize: '1.1rem' }}>
-          You can change this anytime in Settings.
+          {t('lang.canChangeLater')}
         </p>
       </div>
       <div className="lang-grid lang-grid-2x2">
@@ -61,7 +63,7 @@ export default function LanguageSelect() {
           onClick={() => navigate('/login')}
           disabled={!pending && !language}
         >
-          Continue <Icon name="arrowRight" size={20} />
+          {t('lang.continue')} <Icon name="arrowRight" size={20} />
         </button>
       </div>
     </div>

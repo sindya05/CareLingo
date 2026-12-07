@@ -3,9 +3,13 @@ import DemoBanner from '../../components/DemoBanner';
 import { db, firebaseReady } from '../../firebase/config';
 import { doc, onSnapshot } from 'firebase/firestore';
 import { useAuth } from '../../context/AuthContext';
+import { useApp } from '../../context/AppContext';
+import { tFor } from '../../i18n/strings';
 
 export default function QueuePage() {
   const { user } = useAuth();
+  const { language } = useApp();
+  const t = tFor(language);
   const [queue, setQueue] = useState(null);
   const [loading, setLoading] = useState(firebaseReady);
 
@@ -25,7 +29,7 @@ export default function QueuePage() {
 
   return (
     <div className="page" style={{ maxWidth: 560 }}>
-      <div className="page-title"><span style={{ fontSize: '1.8rem' }}>🔢</span><h1>Digital Queue</h1></div>
+      <div className="page-title"><span style={{ fontSize: '1.8rem' }}>🔢</span><h1>{t('queue.title')}</h1></div>
       {firebaseReady ? (
         <div className="notice" style={{ marginBottom: '1.2rem' }}>
           🗄️ Live queue for CareLingo Demo Clinic (fictional). Check in by asking the AI receptionist — "check me in".
@@ -34,17 +38,17 @@ export default function QueuePage() {
         <DemoBanner>Firebase not configured — live queue needs sign-in. Static demo data shown below.</DemoBanner>
       )}
 
-      {loading && <div className="card empty-state">⏳ Loading…</div>}
+      {loading && <div className="card empty-state">⏳ {t('common.loading')}</div>}
 
       {!loading && !firebaseReady && (
         <>
           <div className="queue-hero">
             <div style={{ fontSize: '1.05rem', opacity: 0.9 }}>Your number at CareLingo Demo Clinic (KL)</div>
             <div className="q-num">12</div>
-            <div className="q-sub">Now serving: <strong>8</strong></div>
+            <div className="q-sub">{t('queue.nowServing')}: <strong>8</strong></div>
           </div>
           <div className="grid grid-3" style={{ margin: '1.3rem 0' }}>
-            <div className="stat"><div className="num">3</div><div className="label">Patients ahead</div></div>
+            <div className="stat"><div className="num">3</div><div className="label">{t('queue.ahead')}</div></div>
             <div className="stat blue"><div className="num">~21m</div><div className="label">Estimated wait</div></div>
             <div className="stat"><div className="num">#12</div><div className="label">Consultation Room B</div></div>
           </div>
@@ -64,11 +68,11 @@ export default function QueuePage() {
           {myEntry ? (
             <>
               <div className="q-num">#{myEntry.number}</div>
-              <div className="q-sub">Now serving: <strong>#{queue.currentServing}</strong></div>
-              <div className="q-sub">{ahead > 0 ? `${ahead} patient${ahead > 1 ? 's' : ''} ahead of you` : "It's your turn — please proceed!"}</div>
+              <div className="q-sub">{t('queue.nowServing')}: <strong>#{queue.currentServing}</strong></div>
+              <div className="q-sub">{ahead > 0 ? `${ahead} ${t('queue.ahead')}` : "It's your turn — please proceed!"}</div>
             </>
           ) : (
-            <div className="q-sub">You are not checked in yet — ask the receptionist to check you in.</div>
+            <div className="q-sub">{t('queue.notInQueue')}</div>
           )}
         </div>
       )}
