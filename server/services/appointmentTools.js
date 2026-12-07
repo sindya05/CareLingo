@@ -333,7 +333,9 @@ async function bookAppointment({ uid, patientName, date, time, doctorId, notes =
       return { reserveResult };
     });
     const saved = (await ref.get()).data();
-    return { ok: true, appointment: { id: ref.id, ...saved }, reserveResult: result.reserveResult };
+    const result0 = { ok: true, appointment: { id: ref.id, ...saved }, reserveResult: result.reserveResult };
+    await notifyAppointmentChange(result0.appointment, 'appointment_booked');
+    return result0;
   } catch (err) {
     if (err instanceof ReserveError) return { ok: false, ...err.info };
     if (err.message === 'slot_taken') return { ok: false, error: 'slot_taken', alternatives: await slotAlternatives(isoDate, hhmm) };
@@ -443,6 +445,8 @@ async function cancelAppointment({ uid, appointmentId }) {
     }
     throw err;
   }
+  const cancelledDoc = (await ref.get()).data();
+  await notifyAppointmentChange({ id: appointmentId, ...cancelledDoc }, 'appointment_cancelled');
   return { ok: true, id: appointmentId };
 }
 
@@ -507,8 +511,48 @@ async function rescheduleAppointment({ uid, appointmentId, date, time }) {
     throw err;
   }
   const saved = (await ref.get()).data();
+  await notifyAppointmentChange({ id: ref.id, ...saved }, 'appointment_rescheduled');
   return { ok: true, appointment: { id: ref.id, ...saved } };
 }
+
+// ---------------- Appointment notifications (Issue 1) ----------------
+
+/**
+ * In-app notification for a committed appointment change. Best-effort: a
+ * notification failure is logged and swallowed — the appointment transaction
+ * already succeeded and must never be reported as failed because of it.
+ * Dedup: deterministic notification ID per (patient, kind, appointment, slot),
+ * so retries and duplicate dispatch paths cannot create duplicates.
+ * Only the patient is notified for self-service actions; Family Bridge bookings
+ * already notify via bookWithTemporaryPermission (dedup key prevents doubles).
+ */
+async function notifyAppointmentChange(appointment, kind) {
+  try {
+    if (!appointment?.patientUid || !appointment?.id) return;
+    const a = appointment;
+    const when = `${a.date} at ${a.time}`;
+    const doctor = a.doctorName || 'the doctor';
+    const ref = a.reference ? ` Ref ${a.reference}.` : '';
+    const content = {
+      appointment_booked: { type: 'appointment_booked', title: 'Appointment booked', body: `${doctor}, ${when}.${ref}` },
+      appointment_rescheduled: { type: 'appointment_rescheduled', title: 'Appointment rescheduled', body: `Now ${doctor}, ${when}.${ref}` },
+      appointment_cancelled: { type: 'appointment_cancelled', title: 'Appointment cancelled', body: `${doctor}, ${when}.${ref}` },
+    }[kind];
+    if (!content) return;
+    // Deterministic ID: same appointment + same kind + same final slot = one notification
+    const notifId = `appt_${a.id}_${kind}_${a.date}_${a.time}`;
+    await db().collection('notifications').doc(notifId).set({
+      ...content,
+      recipientUid: a.patientUid,
+      appointmentRef: a.id,
+      read: false,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+  } catch (e) {
+    console.error('[CareLingo] appointment notification failed (appointment unaffected):', e.message);
+  }
+}
+
 
 // ---------------- Queue tools ----------------
 
@@ -557,6 +601,99 @@ async function getPatientsAhead({ uid }) {
   return status;
 }
 
+// ---------------- Queue notifications (Issue 2) ----------------
+
+/**
+ * Evaluate real queue state and write in-app notifications for queue events:
+ *   approaching — 2 patients ahead or fewer (patient's turn is coming up)
+ *   called      — it is the patient's turn now (number == currentServing)
+ *   missed      — the counter has moved PAST the patient's number (turn was missed)
+ * Driven ONLY by actual queue data (currentServing vs the patient's entry).
+ * Dedup: deterministic notification ID per queue-day+number+event — repeated
+ * evaluation can never re-notify for the same event.
+ * Caregivers holding receive_queue_updates on an ACTIVE familyLink are also
+ * notified; a revoked link stops notifying at the next evaluation.
+ * Best-effort: failures never affect queue operations.
+ */
+async function evaluateQueueNotifications() {
+  try {
+    const qRef = db().doc(`queues/${queueDocId()}`);
+    const q = await qRef.get();
+    if (!q.exists) return { notified: 0 };
+    const data = q.data();
+    const currentServing = data.currentServing || 0;
+    if (!currentServing) return { notified: 0 }; // counter not started — nothing to announce
+    const entries = (data.entries || []).filter((e) => !e.served && !e.cancelled);
+    const dateKey = data.date || iso(new Date());
+
+    // Active caregivers with the receive_queue_updates permission, per patient
+    const linksSnap = await db().collection('familyLinks')
+      .where('status', '==', 'active').get();
+    const caregiversByPatient = new Map();
+    for (const d of linksSnap.docs) {
+      const l = d.data();
+      if (l.permissions?.receive_queue_updates) {
+        if (!caregiversByPatient.has(l.patientUid)) caregiversByPatient.set(l.patientUid, []);
+        caregiversByPatient.get(l.patientUid).push(l.caregiverUid);
+      }
+    }
+
+    let notified = 0;
+    const events = [];
+    for (const e of entries) {
+      if (!e.patientUid) continue;
+      let kind = null;
+      let title = null;
+      let body = null;
+      if (e.number < currentServing) {
+        kind = 'missed';
+        title = 'Queue turn missed';
+        body = `Your queue number ${e.number} was called while you were away. Please see the counter at CareLingo Demo Clinic.`;
+      } else if (e.number === currentServing) {
+        kind = 'called';
+        title = 'It is your turn';
+        body = `Queue number ${e.number} is being served now. Please proceed to the counter.`;
+      } else if (e.number - currentServing <= 2) {
+        kind = 'approaching';
+        title = 'Your turn is coming up';
+        body = `Queue number ${e.number} — ${e.number - currentServing} patient(s) ahead. Please stay nearby.`;
+      }
+      if (!kind) continue;
+      events.push({ uid: e.patientUid, kind, entry: e, title, body });
+    }
+
+    for (const ev of events) {
+      const notifId = `queue_${dateKey}_${ev.entry.number}_${ev.kind}`;
+      await db().collection('notifications').doc(notifId).set({
+        type: `queue_${ev.kind}`,
+        title: ev.title,
+        body: ev.body,
+        recipientUid: ev.uid,
+        read: false,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+      notified++;
+      // Caregivers with the permission get the same event, addressed to them
+      for (const cgUid of (caregiversByPatient.get(ev.uid) || [])) {
+        if (cgUid === ev.uid) continue;
+        await db().collection('notifications').doc(`${notifId}_${cgUid}`).set({
+          type: `queue_${ev.kind}`,
+          title: ev.title,
+          body: `Your family member: ${ev.body}`,
+          recipientUid: cgUid,
+          read: false,
+          createdAt: FieldValue.serverTimestamp(),
+        }).catch(() => {});
+        notified++;
+      }
+    }
+    return { notified };
+  } catch (e) {
+    console.error('[CareLingo] queue notification evaluation failed (queue unaffected):', e.message);
+    return { notified: 0, error: e.message };
+  }
+}
+
 /** Scanned external appointment cards belonging to this patient. */
 async function getMyScannedAppointments({ uid }) {
   const snap = await db().collection('scannedAppointments')
@@ -593,6 +730,7 @@ module.exports = {
   parseTimeToHHmm, parseDateToISO,
   getAvailableClinics, getAvailableDoctors, checkAppointmentAvailability,
   bookAppointment, getMyAppointments, findMyAppointment, cancelAppointment, rescheduleAppointment,
+  notifyAppointmentChange, evaluateQueueNotifications,
   getQueueStatus, checkInPatient, getPatientsAhead,
   DEMO_CLINIC_ID, SLOT_TIMES,
 };
