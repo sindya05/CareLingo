@@ -225,6 +225,10 @@ async function checkAppointmentAvailability({ date, time, doctorId = null }) {
 
   let free;
   const requested = time ? parseTimeToHHmm(time) : null;
+  // Per-doctor availability at the requested time — the doctor list returned to
+  // callers only contains doctors actually FREE at that time, so a no-doctor
+  // booking can pick any of them and never land on an occupied slot.
+  const freeDoctors = working.filter((d) => !requested || !booked.has(`${d.id}_${requested}`));
   if (requested && SLOT_TIMES.includes(requested)) {
     // Per-doctor model: when a specific doctor is requested, ONLY that doctor's
     // slot matters — another doctor's booking at the same time is irrelevant.
@@ -243,7 +247,11 @@ async function checkAppointmentAvailability({ date, time, doctorId = null }) {
     available: free === true,
     timeNotOffered: requested && !SLOT_TIMES.includes(requested),
     slotTimes: alternatives,
-    doctors: working.map((d) => ({ id: d.id, name: d.name, department: d.department })),
+    // For the general (no-doctor) query the list is filtered to doctors free at the
+    // requested time; a doctor-specific query returns the doctor even when busy so
+    // the caller can present "busy at this time, free at …" accurately.
+    doctors: (doctorId ? working : (freeDoctors.length ? freeDoctors : working))
+      .map((d) => ({ id: d.id, name: d.name, department: d.department })),
   };
 }
 
