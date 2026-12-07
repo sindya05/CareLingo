@@ -455,10 +455,24 @@ export default function FamilyBridgePage() {
                   </div>
                 )}
                 {/* Caregiver permission requests awaiting my approval — three choices */}
-                {permRequests.filter((p) => p.requestId === r.id).map((p) => (
+                {permRequests.filter((p) => p.requestId === r.id).map((p) => {
+                  const linked = links.find((l) => l.caregiverUid === p.caregiverUid);
+                  const rel = linked?.relationship ? ` (${linked.relationship})` : '';
+                  const OP_EXPLAIN = {
+                    book_appointment: 'book an appointment for you using your request details',
+                    view_appointments: 'see the appointment details for this request',
+                    view_queue: 'check your live queue number',
+                    cancel_appointment: 'cancel an appointment for you',
+                    reschedule_appointment: 'change an appointment time for you',
+                  };
+                  return (
                   <div key={p.id} className="notice" style={{ marginTop: 8, borderColor: '#93c5fd', background: '#eff6ff' }}>
-                    🔑 <strong>{p.caregiverName || 'Your family member'}</strong> asks permission to{' '}
+                    🔑 <strong>{p.caregiverName || 'Your family member'}{rel}</strong> asks permission to{' '}
                     <strong>{p.operation.replace(/_/g, ' ')}</strong> for this request.
+                    <div style={{ fontSize: '0.9rem', color: 'var(--muted)', marginTop: 4 }}>
+                      They want to {OP_EXPLAIN[p.operation] || p.operation.replace(/_/g, ' ')}. Approving lets them do this
+                      for 24 hours; “Always allow” keeps it on until you change it under “Choose what they can do”.
+                    </div>
                     <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
                       <button
                         className="btn btn-primary" style={{ minHeight: 46 }} disabled={busy}
@@ -516,7 +530,8 @@ export default function FamilyBridgePage() {
                       </button>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             );
           })}

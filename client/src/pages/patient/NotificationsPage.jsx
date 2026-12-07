@@ -13,6 +13,44 @@ const ICONS = {
   family_link_approved: '👨‍👩‍👧',
   family_link_revoked: '🚫',
   queue_update: '🔢',
+  appointment_booked: '📅',
+  appointment_rescheduled: '🔄',
+  appointment_cancelled: '❌',
+  queue_approaching: '🔔',
+  queue_called: '📣',
+  queue_missed: '⏰',
+  permission_request: '🔑',
+  permission_granted: '✅',
+  permission_declined: '🚫',
+  assistance_request: '🙋',
+  assistance_update: '📋',
+  family_message: '💬',
+  clinic_chat_message: '💬',
+  clinic_request_status: '🏥',
+  callback_update: '📲',
+  change_language: '🌐',
+};
+
+// Notifications navigate to the feature that produced them.
+const LINKS = {
+  appointment_booked_by_family: '/app/appointments',
+  appointment_rescheduled_by_family: '/app/appointments',
+  appointment_cancelled_by_family: '/app/appointments',
+  appointment_booked: '/app/appointments',
+  appointment_rescheduled: '/app/appointments',
+  appointment_cancelled: '/app/appointments',
+  queue_approaching: '/app/queue',
+  queue_called: '/app/queue',
+  queue_missed: '/app/queue',
+  permission_request: '/app/family',
+  permission_granted: '/app/family',
+  permission_declined: '/app/family',
+  assistance_request: '/app/family',
+  assistance_update: '/app/family',
+  family_message: '/app/family',
+  clinic_chat_message: '/app/help',
+  clinic_request_status: '/app/help',
+  callback_update: '/app/help',
 };
 
 function timeAgo(ts) {
@@ -69,16 +107,20 @@ export default function NotificationsPage() {
         <div className="card empty-state"><div className="big">🔕</div><p>No notifications yet.</p></div>
       )}
       <div className="grid" style={{ gap: '0.8rem' }}>
-        {items.map((n) => (
-          <div className="list-item" key={n.id} style={{ borderLeft: !n.read ? '4px solid var(--blue-500)' : '4px solid transparent' }}>
-            <span className="icon">{ICONS[n.type] || '🔔'}</span>
-            <div className="body">
-              <div className="title">{n.title} {!n.read && <span className="badge badge-ok">new</span>}</div>
-              <div className="sub">{n.body}</div>
+        {items.map((n) => {
+          const to = LINKS[n.type];
+          return (
+            <div className="list-item" key={n.id} style={{ borderLeft: !n.read ? '4px solid var(--blue-500)' : '4px solid transparent', cursor: to ? 'pointer' : 'default' }}
+              onClick={() => { if (to) window.location.hash = to.slice(1); }}>
+              <span className="icon">{ICONS[n.type] || '🔔'}</span>
+              <div className="body">
+                <div className="title">{n.title} {!n.read && <span className="badge badge-ok">new</span>}</div>
+                <div className="sub">{n.body}</div>
+              </div>
+              <span style={{ color: 'var(--muted)', fontSize: '0.85rem', whiteSpace: 'nowrap' }}>{timeAgo(n.createdAt)}</span>
             </div>
-            <span style={{ color: 'var(--muted)', fontSize: '0.85rem', whiteSpace: 'nowrap' }}>{timeAgo(n.createdAt)}</span>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
       <DemoBanner>

@@ -23,6 +23,20 @@ const TAMIL_QUICK_ACTIONS = [
   { label: 'மனித உதவி', message: 'எனக்கு மனித உதவி வேண்டும்' },
 ];
 
+/**
+ * Shared Quick Actions — ONE config for all languages with localized labels and the
+ * exact messages the deterministic pipeline understands. Every language gets the same
+ * actions; no per-language business logic.
+ */
+const QUICK_ACTIONS = [
+  { key: 'book', message: { en: 'I want to book an appointment', ms: 'Saya nak buat temu janji', ta: 'எனக்கு முன்பதிவு செய்யவும்', zh: '我要预约' }, icon: '📅' },
+  { key: 'view', message: { en: 'What are my appointments?', ms: 'Apakah temu janji saya?', ta: 'என் முன்பதிவுகள் என்ன?', zh: '我的预约有哪些？' }, icon: '📋' },
+  { key: 'queue', message: { en: 'What is my queue number?', ms: 'Berapa nombor giliran saya?', ta: 'என் வரிசை எண் என்ன?', zh: '我的排队号码是多少？' }, icon: '🔢' },
+  { key: 'family', message: { en: 'Did my family reply?', ms: 'Adakah keluarga saya sudah balas?', ta: 'என் குடும்பம் பதிலளித்துள்ளதா?', zh: '我的家人回复了吗？' }, icon: '👨‍👩‍👧' },
+  { key: 'scan', message: { en: 'Scan my appointment card', ms: 'Imbas kad temu janji saya', ta: 'என் முன்பதிவு அட்டையை ஸ்கேன் செய்யவும்', zh: '扫描我的预约卡' }, icon: '🎫' },
+  { key: 'human', message: { en: 'I want to speak to clinic staff', ms: 'Saya nak bercakap dengan staf klinik', ta: 'எனக்கு கிளினிக் ஊழியருடன் பேச வேண்டும்', zh: '我想和诊所员工交谈' }, icon: '🙋' },
+];
+
 export default function ReceptionistPage() {
   const navigate = useNavigate();
   const { language, setLanguage, conversation, addMessage, clearConversation } = useApp();
@@ -377,7 +391,6 @@ export default function ReceptionistPage() {
     : 'Tap to speak';
 
   const langName = LANGUAGES.find((l) => l.code === language)?.native || 'English';
-  const isTamil = language === 'ta';
 
   return (
     <div className="page" style={{ maxWidth: 760 }}>
@@ -570,18 +583,24 @@ export default function ReceptionistPage() {
         })()}
       </div>
 
-      {/* Tamil quick-action fallback buttons (large, accessible) */}
-      {isTamil && (
+      {/* Shared Quick Actions — same actions in every language (large, accessible) */}
+      {(language === 'ta' || language === 'ms' || language === 'zh') && (
         <div className="card" style={{ marginBottom: '1.4rem' }}>
-          <h3>விரைவு விருப்பங்கள் (Quick actions)</h3>
+          <h3>
+            {language === 'ta' ? 'விரைவு விருப்பங்கள்' : language === 'ms' ? 'Tindakan pantas' : '快捷操作'}
+            {' (Quick actions)'}
+          </h3>
           <p style={{ color: 'var(--muted)', fontSize: '0.95rem' }}>
-            குரல் அங்கீகாரம் தமிழில் சில நேரம் தவறாக இருக்கலாம் — இந்த பெரிய பொத்தான்களை பயன்படுத்தவும்.
-            (Voice recognition in Tamil can be unreliable — use these large buttons instead.)
+            {language === 'ta'
+              ? 'குரல் அங்கீகாரம் தமிழில் சில நேரம் தவறாக இருக்கலாம் — இந்த பெரிய பொத்தான்களை பயன்படுத்தவும். (Voice recognition can be unreliable — use these large buttons instead.)'
+              : language === 'ms'
+                ? 'Pengecaman suara mungkin tidak tepat — gunakan butang besar ini. (Voice recognition can be unreliable — use these large buttons instead.)'
+                : '语音识别可能不准确 — 请使用这些大按钮。(Voice recognition can be unreliable — use these large buttons instead.)'}
           </p>
           <div className="grid grid-2">
-            {TAMIL_QUICK_ACTIONS.map((a) => (
-              <button key={a.label} className="lang-card" style={{ fontSize: '1.15rem', padding: '1.1rem' }} onClick={() => submitMessage(a.message)}>
-                {a.label}
+            {QUICK_ACTIONS.map((a) => (
+              <button key={a.key} className="lang-card" style={{ fontSize: '1.15rem', padding: '1.1rem', textAlign: 'left' }} onClick={() => submitMessage(a.message[language] || a.message.en)}>
+                {a.icon} {a.message[language] || a.message.en}
               </button>
             ))}
           </div>
