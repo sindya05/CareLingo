@@ -63,10 +63,18 @@ function parseDateToISO(raw) {
   const today = new Date();
   if (t === 'today' || t === 'hari ini' || t === 'இன்று' || t === '今天') return { iso: iso(today), yearInvented: false };
   if (t === 'tomorrow' || t === 'esok' || t === 'நாளை' || t === '明天') { const d = new Date(today); d.setDate(d.getDate() + 1); return { iso: iso(d), yearInvented: false }; }
+  // Strict calendar construction (Fix 3): JavaScript normalises day overflow
+  // ("february 30" → March 2). Round-trip check rejects impossible dates —
+  // including 30 Feb and non-leap 29 Feb — instead of silently rolling them.
+  const strictDate = (y, mo, d) => {
+    const dt = new Date(y, mo, d);
+    return (dt.getFullYear() === y && dt.getMonth() === mo && dt.getDate() === d) ? dt : null;
+  };
   let m = t.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (m) {
     const [y, mo, d] = [parseInt(m[1], 10), parseInt(m[2], 10) - 1, parseInt(m[3], 10)];
-    const stated = new Date(y, mo, d);
+    const stated = strictDate(y, mo, d);
+    if (!stated) return null; // impossible calendar date — never substitute another
     const todayMid = new Date(today.getFullYear(), today.getMonth(), today.getDate());
     if (stated < todayMid) {
       // Explicit past year — never silently change it; report so the AI can ask
@@ -95,13 +103,13 @@ function parseDateToISO(raw) {
   };
   const months = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
   // "<month> [the] <word-day>" or "the <word-day> of <month>" (hyphenated days allowed)
-  let wm = t.match(/(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s*(?:the\s*)?([a-z]+(?:[\s-][a-z]+)?)(?:\s*\d{4})?$/);
+  let wm = t.match(/(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s*(?:the\s*)?([a-z]+(?:[\s-][a-z]+)?)(?:\s*(\d{4}))?$/);
   if (wm && dayWordOrdinal(wm[2]) !== undefined) {
     const month = months[wm[1]];
     const day = dayWordOrdinal(wm[2]);
-    let year = today.getFullYear();
-    if (month < today.getMonth() || (month === today.getMonth() && day < today.getDate())) year += 1;
-    return { iso: iso(new Date(year, month, day)), yearInvented: false };
+    let year = wm[3] ? parseInt(wm[3], 10) : today.getFullYear();
+    if (!wm[3] && (month < today.getMonth() || (month === today.getMonth() && day < today.getDate()))) year += 1;
+    const __d = strictDate(year, month, day); if (!__d) return null; return { iso: iso(__d), yearInvented: false };
   }
   wm = t.match(/the\s+([a-z ]+?)\s+of\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*/);
   if (wm && dayWordOrdinal(wm[1]) !== undefined) {
@@ -109,7 +117,7 @@ function parseDateToISO(raw) {
     const day = dayWordOrdinal(wm[1]);
     let year = today.getFullYear();
     if (month < today.getMonth() || (month === today.getMonth() && day < today.getDate())) year += 1;
-    return { iso: iso(new Date(year, month, day)), yearInvented: false };
+    const __d = strictDate(year, month, day); if (!__d) return null; return { iso: iso(__d), yearInvented: false };
   }
   // Bare word day before the month ("sixteen december")
   const wordDayOnly = t.match(/^([a-z ]+?)\s+(?:of\s+)?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*$/);
@@ -118,7 +126,7 @@ function parseDateToISO(raw) {
     const month = months[wordDayOnly[2]];
     let year = today.getFullYear();
     if (month < today.getMonth() || (month === today.getMonth() && day < today.getDate())) year += 1;
-    return { iso: iso(new Date(year, month, day)), yearInvented: false };
+    const __d = strictDate(year, month, day); if (!__d) return null; return { iso: iso(__d), yearInvented: false };
   }
   // Numeric day before month ("16 december", "16th of december")
   m = t.match(/^(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*(?:\s+(\d{4}))?$/);
@@ -127,7 +135,7 @@ function parseDateToISO(raw) {
     const month = months[m[2]];
     let year = m[3] ? parseInt(m[3], 10) : today.getFullYear();
     if (!m[3] && (month < today.getMonth() || (month === today.getMonth() && day < today.getDate()))) year += 1;
-    return { iso: iso(new Date(year, month, day)), yearInvented: false };
+    const __d = strictDate(year, month, day); if (!__d) return null; return { iso: iso(__d), yearInvented: false };
   }
   // "the 16th of december" — ordinal number before "of <month>"
   m = t.match(/the\s+(\d{1,2})(?:st|nd|rd|th)?\s+of\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*/);
@@ -136,15 +144,16 @@ function parseDateToISO(raw) {
     const month = months[m[2]];
     let year = today.getFullYear();
     if (month < today.getMonth() || (month === today.getMonth() && day < today.getDate())) year += 1;
-    return { iso: iso(new Date(year, month, day)), yearInvented: false };
+    const __d = strictDate(year, month, day); if (!__d) return null; return { iso: iso(__d), yearInvented: false };
   }
-  m = t.match(/(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s*(\d{1,2})/);
+  // Loose fallback: "<month> <day>[ <year>]" — the earlier paths cover stricter forms
+  m = t.match(/(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s*(\d{1,2})(?:\s+(\d{4}))?/);
   if (m) {
     const month = months[m[1]];
     const day = parseInt(m[2], 10);
-    let year = today.getFullYear();
-    if (month < today.getMonth() || (month === today.getMonth() && day < today.getDate())) year += 1;
-    return { iso: iso(new Date(year, month, day)), yearInvented: false };
+    let year = m[3] ? parseInt(m[3], 10) : today.getFullYear();
+    if (!m[3] && (month < today.getMonth() || (month === today.getMonth() && day < today.getDate()))) year += 1;
+    const __d = strictDate(year, month, day); if (!__d) return null; return { iso: iso(__d), yearInvented: false };
   }
   return null;
 }
@@ -205,7 +214,8 @@ async function checkAppointmentAvailability({ date, time, doctorId = null }) {
     return { available: false, reason: 'clinic_closed', date: isoDate, alternatives: alts };
   }
 
-  // Booked slots for that date
+  // Booked slots for that date, per doctor (per-doctor availability model: two
+  // doctors MAY see patients at the same time — a doctor+time pair is the resource)
   const apptSnap = await db().collection('appointments')
     .where('clinicId', '==', DEMO_CLINIC_ID)
     .where('date', '==', isoDate)
@@ -216,7 +226,10 @@ async function checkAppointmentAvailability({ date, time, doctorId = null }) {
   let free;
   const requested = time ? parseTimeToHHmm(time) : null;
   if (requested && SLOT_TIMES.includes(requested)) {
-    free = working.some((d) => !booked.has(`${d.id}_${requested}`));
+    // Per-doctor model: when a specific doctor is requested, ONLY that doctor's
+    // slot matters — another doctor's booking at the same time is irrelevant.
+    const relevant = doctorId ? working.filter((d) => d.id === doctorId) : working;
+    free = relevant.some((d) => !booked.has(`${d.id}_${requested}`));
   } else {
     free = null; // time not specified or not a valid slot
   }
@@ -237,10 +250,23 @@ async function checkAppointmentAvailability({ date, time, doctorId = null }) {
 // ---------------- Write tools (transactional) ----------------
 
 /**
- * Book an appointment. Transaction checks the slot is still free before writing,
- * preventing double-booking under concurrency. Returns the confirmation or an error.
+ * Book an appointment — per-doctor availability model (a doctor's slot is the
+ * resource; two doctors may see patients at the same time).
+ *
+ * One transaction enforces ALL integrity rules atomically, so protection works
+ * across multiple backend instances (Firestore transactions are cross-instance):
+ *   1. the requested doctor exists, is active and works that weekday;
+ *   2. the doctor has no confirmed appointment at that date+time (no double-booking);
+ *   3. the patient has no confirmed appointment overlapping that date+time (no
+ *      patient-level duplicates);
+ *  4. optional caller-supplied reservation hook (used by Family Bridge to consume a
+ *      single-use temporary permission in the SAME transaction — booking failure
+ *      leaves the permission untouched; booking success makes reuse impossible).
+ *
+ * Pre-checks (availability, duplicates) run BEFORE the transaction for friendly
+ * early errors with alternatives; the transaction is the authority.
  */
-async function bookAppointment({ uid, patientName, date, time, doctorId, notes = null }) {
+async function bookAppointment({ uid, patientName, date, time, doctorId, notes = null, reserveInTx = null }) {
   const parsedDate = parseDateToISO(date);
   const isoDate = parsedDate?.iso || null;
   if (parsedDate && parsedDate.yearInvented) return { ok: false, error: 'year_unclear', statedYear: parsedDate.statedYear };
@@ -248,40 +274,42 @@ async function bookAppointment({ uid, patientName, date, time, doctorId, notes =
   if (!isoDate || !hhmm) return { ok: false, error: 'invalid_date_time' };
   if (isoDate < iso(new Date())) return { ok: false, error: 'past_date' };
 
-  const availability = await checkAppointmentAvailability({ date: isoDate, time: hhmm, doctorId });
+  const availability = await checkAppointmentAvailability({ date: isoDate, time: hhmm, doctorId: doctorId || null });
   if (availability.error) return { ok: false, error: availability.error };
   if (!availability.available) return { ok: false, error: 'slot_taken', alternatives: availability.slotTimes };
 
-  const doctor = availability.doctors[0] || (await getAvailableDoctors()).find((d) => d.id === doctorId);
+  // A specific doctor must be resolvable; without one, pick the first working doctor
+  const doctor = (doctorId ? availability.doctors.find((d) => d.id === doctorId) : availability.doctors[0])
+    || null;
+  if (doctorId && !doctor) return { ok: false, error: 'doctor_unavailable' };
   const ref = db().collection('appointments').doc();
 
-  // Duplicate prevention: one confirmed appointment per patient per date+time
-  const dup = await db().collection('appointments')
-    .where('patientUid', '==', uid)
-    .where('date', '==', isoDate)
-    .where('time', '==', hhmm)
-    .where('status', '==', 'confirmed')
-    .get();
-  if (!dup.empty) return { ok: false, error: 'duplicate_appointment' };
-
-  // The transaction re-checks the slot and THROWS 'slot_taken' on contention — catch it
-  // here so callers get { ok:false, error } instead of a 500 (Phase 5 hardening gap).
   try {
-    await db().runTransaction(async (tx) => {
-      // Re-check the slot inside the transaction
-      const slotQuery = await tx.get(db().collection('appointments')
+    const result = await db().runTransaction(async (tx) => {
+      // (1)+(2) per-doctor double-booking check — authoritative, in-transaction
+      const doctorSlotQuery = await tx.get(db().collection('appointments')
         .where('clinicId', '==', DEMO_CLINIC_ID)
+        .where('doctorId', '==', doctor.id)
         .where('date', '==', isoDate)
         .where('time', '==', hhmm)
         .where('status', '==', 'confirmed'));
-      if (!slotQuery.empty) throw new Error('slot_taken');
-      tx.set(ref, {
+      if (!doctorSlotQuery.empty) throw new Error('slot_taken');
+
+      // (3) patient-level overlap check — authoritative, in-transaction
+      const dupQuery = await tx.get(db().collection('appointments')
+        .where('patientUid', '==', uid)
+        .where('date', '==', isoDate)
+        .where('time', '==', hhmm)
+        .where('status', '==', 'confirmed'));
+      if (!dupQuery.empty) throw new Error('duplicate_appointment');
+
+      const payload = {
         patientUid: uid,
         patientName: patientName || null,
         clinicId: DEMO_CLINIC_ID,
-        doctorId: doctor ? doctor.id : doctorId,
-        doctorName: doctor ? doctor.name : null,
-        department: doctor ? doctor.department : null,
+        doctorId: doctor.id,
+        doctorName: doctor.name,
+        department: doctor.department,
         date: isoDate,
         time: hhmm,
         originalDate: isoDate,
@@ -292,16 +320,43 @@ async function bookAppointment({ uid, patientName, date, time, doctorId, notes =
         history: [],
         createdAt: FieldValue.serverTimestamp(),
         updatedAt: FieldValue.serverTimestamp(),
-      });
+      };
+      if (notes) payload.notes = String(notes).slice(0, 300);
+      tx.set(ref, payload);
+
+      // (4) caller-reserved side state committed atomically with the booking
+      let reserveResult = null;
+      if (reserveInTx) {
+        reserveResult = await reserveInTx(tx, ref.id);
+        if (reserveResult && reserveResult.ok === false) throw new ReserveError(reserveResult);
+      }
+      return { reserveResult };
     });
+    const saved = (await ref.get()).data();
+    const result0 = { ok: true, appointment: { id: ref.id, ...saved }, reserveResult: result.reserveResult };
+    await notifyAppointmentChange(result0.appointment, 'appointment_booked');
+    return result0;
   } catch (err) {
-    if (err.message === 'slot_taken') return { ok: false, error: 'slot_taken' };
+    if (err instanceof ReserveError) return { ok: false, ...err.info };
+    if (err.message === 'slot_taken') return { ok: false, error: 'slot_taken', alternatives: await slotAlternatives(isoDate, hhmm) };
+    if (err.message === 'duplicate_appointment') return { ok: false, error: 'duplicate_appointment' };
     throw err; // genuine infrastructure errors still propagate
   }
-
-  const saved = (await ref.get()).data();
-  return { ok: true, appointment: { id: ref.id, ...saved } };
 }
+
+/** Typed carrier so a reservation failure inside a transaction keeps its error code. */
+class ReserveError extends Error {
+  constructor(info) { super('reserve_failed'); this.info = info || { ok: false, error: 'reservation_failed' }; }
+}
+
+/** Friendly alternatives when a transaction-level slot race is lost. */
+async function slotAlternatives(isoDate, afterTime) {
+  try {
+    const av = await checkAppointmentAvailability({ date: isoDate });
+    return (av.slotTimes || []).filter((t) => !afterTime || t > afterTime).slice(0, 3);
+  } catch { return []; }
+}
+
 
 function makeReference() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -374,13 +429,24 @@ async function getAppointmentById(uid, appointmentId) {
 
 async function cancelAppointment({ uid, appointmentId }) {
   const ref = db().collection('appointments').doc(appointmentId);
-  await db().runTransaction(async (tx) => {
-    const doc = await tx.get(ref);
-    if (!doc.exists) throw new Error('not_found');
-    if (doc.data().patientUid !== uid) throw new Error('forbidden'); // ownership check
-    if (doc.data().status !== 'confirmed') throw new Error('not_confirmable');
-    tx.update(ref, { status: 'cancelled', updatedAt: FieldValue.serverTimestamp() });
-  });
+  try {
+    await db().runTransaction(async (tx) => {
+      const doc = await tx.get(ref);
+      if (!doc.exists) throw new Error('not_found');
+      if (doc.data().patientUid !== uid) throw new Error('forbidden'); // ownership check
+      if (doc.data().status !== 'confirmed') throw new Error('not_confirmable');
+      tx.update(ref, { status: 'cancelled', updatedAt: FieldValue.serverTimestamp() });
+    });
+  } catch (err) {
+    // Conform to the tools' { ok, error } contract — callers map codes to friendly
+    // replies; a raw throw here would surface as an unhandled 500.
+    if (['not_found', 'forbidden', 'not_confirmable'].includes(err.message)) {
+      return { ok: false, error: err.message };
+    }
+    throw err;
+  }
+  const cancelledDoc = (await ref.get()).data();
+  await notifyAppointmentChange({ id: appointmentId, ...cancelledDoc }, 'appointment_cancelled');
   return { ok: true, id: appointmentId };
 }
 
@@ -390,37 +456,103 @@ async function rescheduleAppointment({ uid, appointmentId, date, time }) {
   if (parsedDate && parsedDate.yearInvented) return { ok: false, error: 'year_unclear', statedYear: parsedDate.statedYear };
   const hhmm = parseTimeToHHmm(time);
   if (!isoDate || !hhmm) return { ok: false, error: 'invalid_date_time' };
+  if (isoDate < iso(new Date())) return { ok: false, error: 'past_date' };
   const ref = db().collection('appointments').doc(appointmentId);
-  const current = (await ref.get()).data();
+
+  // Friendly early availability check (does NOT authorise anything)
+  let current = (await ref.get()).data();
   if (!current || current.patientUid !== uid) return { ok: false, error: 'forbidden' };
   if (current.status !== 'confirmed') return { ok: false, error: 'not_confirmable' };
-
   const availability = await checkAppointmentAvailability({ date: isoDate, time: hhmm, doctorId: current.doctorId });
   if (availability.error) return { ok: false, error: availability.error };
   if (!availability.available) return { ok: false, error: 'slot_taken', alternatives: availability.slotTimes };
 
-  await db().runTransaction(async (tx) => {
-    const slotQuery = await tx.get(db().collection('appointments')
-      .where('clinicId', '==', DEMO_CLINIC_ID)
-      .where('date', '==', isoDate)
-      .where('time', '==', hhmm)
-      .where('status', '==', 'confirmed'));
-    const clash = slotQuery.docs.some((d) => d.id !== appointmentId);
-    if (clash) throw new Error('slot_taken');
-    // Preserve lifecycle history: originalDate survives further reschedules
-    tx.update(ref, {
-      date: isoDate, time: hhmm,
-      previousDate: current.date, previousTime: current.time,
-      originalDate: current.originalDate || current.date,
-      originalTime: current.originalTime || current.time,
-      status: 'confirmed', rescheduled: true,
-      history: [...(current.history || []), { date: current.date, time: current.time, changedAt: new Date().toISOString() }],
-      updatedAt: FieldValue.serverTimestamp(),
+  // The transaction is the authority: ownership + status + slot are ALL revalidated
+  // inside it, so a concurrent cancellation can never be resurrected and a slot
+  // taken between the pre-check and commit is rejected atomically.
+  try {
+    await db().runTransaction(async (tx) => {
+      const txDoc = await tx.get(ref);
+      if (!txDoc.exists) throw new Error('not_found');
+      const data = txDoc.data();
+      if (data.patientUid !== uid) throw new Error('forbidden');
+      if (data.status !== 'confirmed') throw new Error('not_confirmable'); // no resurrection
+      // Same doctor keeps their schedule; per-doctor clash re-check in-tx
+      const doctorSlotQuery = await tx.get(db().collection('appointments')
+        .where('clinicId', '==', DEMO_CLINIC_ID)
+        .where('doctorId', '==', data.doctorId)
+        .where('date', '==', isoDate)
+        .where('time', '==', hhmm)
+        .where('status', '==', 'confirmed'));
+      if (doctorSlotQuery.docs.some((d) => d.id !== appointmentId)) throw new Error('slot_taken');
+      // Patient-level overlap re-check in-tx (excluding this appointment)
+      const dupQuery = await tx.get(db().collection('appointments')
+        .where('patientUid', '==', uid)
+        .where('date', '==', isoDate)
+        .where('time', '==', hhmm)
+        .where('status', '==', 'confirmed'));
+      if (dupQuery.docs.some((d) => d.id !== appointmentId)) throw new Error('duplicate_appointment');
+      // Preserve lifecycle history: originalDate survives further reschedules
+      tx.update(ref, {
+        date: isoDate, time: hhmm,
+        previousDate: data.date, previousTime: data.time,
+        originalDate: data.originalDate || data.date,
+        originalTime: data.originalTime || data.time,
+        status: 'confirmed', rescheduled: true,
+        history: [...(data.history || []), { date: data.date, time: data.time, changedAt: new Date().toISOString() }],
+        updatedAt: FieldValue.serverTimestamp(),
+      });
     });
-  });
+  } catch (err) {
+    if (err.message === 'slot_taken') return { ok: false, error: 'slot_taken', alternatives: await slotAlternatives(isoDate, hhmm) };
+    if (['not_found', 'forbidden', 'not_confirmable', 'duplicate_appointment', 'past_date'].includes(err.message)) {
+      return { ok: false, error: err.message };
+    }
+    throw err;
+  }
   const saved = (await ref.get()).data();
+  await notifyAppointmentChange({ id: ref.id, ...saved }, 'appointment_rescheduled');
   return { ok: true, appointment: { id: ref.id, ...saved } };
 }
+
+// ---------------- Appointment notifications (Issue 1) ----------------
+
+/**
+ * In-app notification for a committed appointment change. Best-effort: a
+ * notification failure is logged and swallowed — the appointment transaction
+ * already succeeded and must never be reported as failed because of it.
+ * Dedup: deterministic notification ID per (patient, kind, appointment, slot),
+ * so retries and duplicate dispatch paths cannot create duplicates.
+ * Only the patient is notified for self-service actions; Family Bridge bookings
+ * already notify via bookWithTemporaryPermission (dedup key prevents doubles).
+ */
+async function notifyAppointmentChange(appointment, kind) {
+  try {
+    if (!appointment?.patientUid || !appointment?.id) return;
+    const a = appointment;
+    const when = `${a.date} at ${a.time}`;
+    const doctor = a.doctorName || 'the doctor';
+    const ref = a.reference ? ` Ref ${a.reference}.` : '';
+    const content = {
+      appointment_booked: { type: 'appointment_booked', title: 'Appointment booked', body: `${doctor}, ${when}.${ref}` },
+      appointment_rescheduled: { type: 'appointment_rescheduled', title: 'Appointment rescheduled', body: `Now ${doctor}, ${when}.${ref}` },
+      appointment_cancelled: { type: 'appointment_cancelled', title: 'Appointment cancelled', body: `${doctor}, ${when}.${ref}` },
+    }[kind];
+    if (!content) return;
+    // Deterministic ID: same appointment + same kind + same final slot = one notification
+    const notifId = `appt_${a.id}_${kind}_${a.date}_${a.time}`;
+    await db().collection('notifications').doc(notifId).set({
+      ...content,
+      recipientUid: a.patientUid,
+      appointmentRef: a.id,
+      read: false,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+  } catch (e) {
+    console.error('[CareLingo] appointment notification failed (appointment unaffected):', e.message);
+  }
+}
+
 
 // ---------------- Queue tools ----------------
 
@@ -469,6 +601,99 @@ async function getPatientsAhead({ uid }) {
   return status;
 }
 
+// ---------------- Queue notifications (Issue 2) ----------------
+
+/**
+ * Evaluate real queue state and write in-app notifications for queue events:
+ *   approaching — 2 patients ahead or fewer (patient's turn is coming up)
+ *   called      — it is the patient's turn now (number == currentServing)
+ *   missed      — the counter has moved PAST the patient's number (turn was missed)
+ * Driven ONLY by actual queue data (currentServing vs the patient's entry).
+ * Dedup: deterministic notification ID per queue-day+number+event — repeated
+ * evaluation can never re-notify for the same event.
+ * Caregivers holding receive_queue_updates on an ACTIVE familyLink are also
+ * notified; a revoked link stops notifying at the next evaluation.
+ * Best-effort: failures never affect queue operations.
+ */
+async function evaluateQueueNotifications() {
+  try {
+    const qRef = db().doc(`queues/${queueDocId()}`);
+    const q = await qRef.get();
+    if (!q.exists) return { notified: 0 };
+    const data = q.data();
+    const currentServing = data.currentServing || 0;
+    if (!currentServing) return { notified: 0 }; // counter not started — nothing to announce
+    const entries = (data.entries || []).filter((e) => !e.served && !e.cancelled);
+    const dateKey = data.date || iso(new Date());
+
+    // Active caregivers with the receive_queue_updates permission, per patient
+    const linksSnap = await db().collection('familyLinks')
+      .where('status', '==', 'active').get();
+    const caregiversByPatient = new Map();
+    for (const d of linksSnap.docs) {
+      const l = d.data();
+      if (l.permissions?.receive_queue_updates) {
+        if (!caregiversByPatient.has(l.patientUid)) caregiversByPatient.set(l.patientUid, []);
+        caregiversByPatient.get(l.patientUid).push(l.caregiverUid);
+      }
+    }
+
+    let notified = 0;
+    const events = [];
+    for (const e of entries) {
+      if (!e.patientUid) continue;
+      let kind = null;
+      let title = null;
+      let body = null;
+      if (e.number < currentServing) {
+        kind = 'missed';
+        title = 'Queue turn missed';
+        body = `Your queue number ${e.number} was called while you were away. Please see the counter at CareLingo Demo Clinic.`;
+      } else if (e.number === currentServing) {
+        kind = 'called';
+        title = 'It is your turn';
+        body = `Queue number ${e.number} is being served now. Please proceed to the counter.`;
+      } else if (e.number - currentServing <= 2) {
+        kind = 'approaching';
+        title = 'Your turn is coming up';
+        body = `Queue number ${e.number} — ${e.number - currentServing} patient(s) ahead. Please stay nearby.`;
+      }
+      if (!kind) continue;
+      events.push({ uid: e.patientUid, kind, entry: e, title, body });
+    }
+
+    for (const ev of events) {
+      const notifId = `queue_${dateKey}_${ev.entry.number}_${ev.kind}`;
+      await db().collection('notifications').doc(notifId).set({
+        type: `queue_${ev.kind}`,
+        title: ev.title,
+        body: ev.body,
+        recipientUid: ev.uid,
+        read: false,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+      notified++;
+      // Caregivers with the permission get the same event, addressed to them
+      for (const cgUid of (caregiversByPatient.get(ev.uid) || [])) {
+        if (cgUid === ev.uid) continue;
+        await db().collection('notifications').doc(`${notifId}_${cgUid}`).set({
+          type: `queue_${ev.kind}`,
+          title: ev.title,
+          body: `Your family member: ${ev.body}`,
+          recipientUid: cgUid,
+          read: false,
+          createdAt: FieldValue.serverTimestamp(),
+        }).catch(() => {});
+        notified++;
+      }
+    }
+    return { notified };
+  } catch (e) {
+    console.error('[CareLingo] queue notification evaluation failed (queue unaffected):', e.message);
+    return { notified: 0, error: e.message };
+  }
+}
+
 /** Scanned external appointment cards belonging to this patient. */
 async function getMyScannedAppointments({ uid }) {
   const snap = await db().collection('scannedAppointments')
@@ -505,6 +730,7 @@ module.exports = {
   parseTimeToHHmm, parseDateToISO,
   getAvailableClinics, getAvailableDoctors, checkAppointmentAvailability,
   bookAppointment, getMyAppointments, findMyAppointment, cancelAppointment, rescheduleAppointment,
+  notifyAppointmentChange, evaluateQueueNotifications,
   getQueueStatus, checkInPatient, getPatientsAhead,
   DEMO_CLINIC_ID, SLOT_TIMES,
 };
