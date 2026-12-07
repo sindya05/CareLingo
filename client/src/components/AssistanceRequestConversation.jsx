@@ -66,14 +66,14 @@ export default function AssistanceRequestConversation({ requestId, language: lan
     if (!msg || sending) return;
     setSending(true);
     setError('');
+    setDraft(''); // clear immediately — optimistic send, thread updates via listener
+    setPendingVoice(null);
     try {
       const { sendMessage } = await import('../services/familyBridgeClient');
       // Translate into the recipient's language when the sender's language differs
       // from English (simple heuristic: the recipient sees their preferred language).
       const translateTo = language !== 'en' ? 'en' : null;
       await sendMessage(requestId, msg, translateTo, language);
-      setDraft('');
-      setPendingVoice(null);
     } catch (e) {
       setError(e.message);
     }

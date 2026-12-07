@@ -1,19 +1,20 @@
 import { NavLink, Outlet, Link, useNavigate } from 'react-router-dom';
 import Logo from '../../components/Logo';
+import Icon from '../../components/Icon';
 import DemoBanner from '../../components/DemoBanner';
 import { useAuth } from '../../context/AuthContext';
 
 const NAV = [
-  { to: '/admin', icon: '📊', label: 'Dashboard', end: true },
-  { to: '/admin/patients', icon: '🧑‍🤝‍🧑', label: 'Patients' },
-  { to: '/admin/doctors', icon: '👩‍⚕️', label: 'Doctors' },
-  { to: '/admin/appointments', icon: '📅', label: 'Appointments' },
-  { to: '/admin/queue', icon: '🔢', label: 'Queue' },
-  { to: '/admin/human-assistance', icon: '🙋', label: 'Human Assistance' },
-  { to: '/admin/schedules', icon: '🗓️', label: 'Schedules' },
-  { to: '/admin/maps', icon: '🗺️', label: 'Hospital Map' },
-  { to: '/admin/reports', icon: '📈', label: 'Reports' },
-  { to: '/admin/settings', icon: '⚙️', label: 'Settings' },
+  { to: '/admin', icon: 'chart', label: 'Dashboard', end: true },
+  { to: '/admin/patients', icon: 'users', label: 'Patients' },
+  { to: '/admin/doctors', icon: 'stethoscope', label: 'Doctors' },
+  { to: '/admin/appointments', icon: 'calendar', label: 'Appointments' },
+  { to: '/admin/queue', icon: 'queue', label: 'Queue' },
+  { to: '/admin/human-assistance', icon: 'help', label: 'Human Assistance' },
+  { to: '/admin/schedules', icon: 'clock', label: 'Schedules' },
+  { to: '/admin/maps', icon: 'map', label: 'Hospital Map' },
+  { to: '/admin/reports', icon: 'report', label: 'Reports' },
+  { to: '/admin/settings', icon: 'settings', label: 'Settings' },
 ];
 
 export default function AdminLayout() {
@@ -28,7 +29,7 @@ export default function AdminLayout() {
         </Link>
         {NAV.map((n) => (
           <NavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => (isActive ? 'active' : '')}>
-            <span aria-hidden="true">{n.icon}</span>
+            <span aria-hidden="true"><Icon name={n.icon} /></span>
             <span>{n.label}</span>
           </NavLink>
         ))}

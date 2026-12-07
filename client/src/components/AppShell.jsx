@@ -1,11 +1,12 @@
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import Logo from './Logo';
+import Icon from './Icon';
 import { useAuth } from '../context/AuthContext';
 
 function NavItem({ to, icon, label }) {
   return (
     <NavLink to={to} className={({ isActive }) => (isActive ? 'active' : '')}>
-      <span className="nav-icon" aria-hidden="true">{icon}</span>
+      <span className="nav-icon" aria-hidden="true"><Icon name={icon} /></span>
       <span>{label}</span>
     </NavLink>
   );
@@ -19,18 +20,18 @@ export default function AppShell({ children, portal }) {
   const links =
     portal === 'family'
       ? [
-          { to: '/family', icon: '🏠', label: 'Home' },
-          { to: '/family/patients', icon: '👴', label: 'Patients' },
-          { to: '/family/appointments', icon: '📅', label: 'Bookings' },
-          { to: '/family/notifications', icon: '🔔', label: 'Alerts' },
-          { to: '/family/permissions', icon: '🔐', label: 'Access' },
+          { to: '/family', icon: 'home', label: 'Home' },
+          { to: '/family/patients', icon: 'person', label: 'Patients' },
+          { to: '/family/appointments', icon: 'calendar', label: 'Bookings' },
+          { to: '/family/notifications', icon: 'bell', label: 'Alerts' },
+          { to: '/family/permissions', icon: 'lock', label: 'Access' },
         ]
       : [
-          { to: '/app', icon: '🏠', label: 'Home' },
-          { to: '/app/receptionist', icon: '🎙️', label: 'Talk' },
-          { to: '/app/queue', icon: '🔢', label: 'Queue' },
-          { to: '/app/appointments', icon: '📅', label: 'Bookings' },
-          { to: '/app/profile', icon: '👤', label: 'Profile' },
+          { to: '/app', icon: 'home', label: 'Home' },
+          { to: '/app/receptionist', icon: 'mic', label: 'Talk' },
+          { to: '/app/queue', icon: 'queue', label: 'Queue' },
+          { to: '/app/appointments', icon: 'calendar', label: 'Bookings' },
+          { to: '/app/profile', icon: 'person', label: 'Profile' },
         ];
 
   const home = portal === 'family' ? '/family' : '/app';

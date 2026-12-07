@@ -3,6 +3,8 @@ import { useNavigate, Link } from 'react-router-dom';
 import { useAuth, ROLES } from '../context/AuthContext';
 import Logo from '../components/Logo';
 import DemoBanner from '../components/DemoBanner';
+import PasswordInput from '../components/PasswordInput';
+import DecorativeBackground from '../components/DecorativeBackground';
 
 export default function Login() {
   const navigate = useNavigate();
@@ -66,6 +68,7 @@ export default function Login() {
 
   return (
     <div className="page" style={{ maxWidth: 480 }}>
+      <DecorativeBackground />
       <div style={{ textAlign: 'center', marginBottom: '1.4rem' }}>
         <Logo size={56} />
         <h1 style={{ marginTop: '0.8rem' }}>{title}</h1>
@@ -118,7 +121,13 @@ export default function Login() {
         {mode !== 'reset' && (
           <div className="field">
             <label htmlFor="password">Password</label>
-            <input id="password" className="input" type="password" value={form.password} onChange={update('password')} placeholder="••••••" autoComplete={mode === 'login' ? 'current-password' : 'new-password'} />
+            <PasswordInput
+              id="password"
+              value={form.password}
+              onChange={update('password')}
+              placeholder="••••••"
+              autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+            />
           </div>
         )}
 

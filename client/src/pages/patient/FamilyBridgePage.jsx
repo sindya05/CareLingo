@@ -80,6 +80,7 @@ export default function FamilyBridgePage() {
   const [busy, setBusy] = useState(false);
   const [revokeTarget, setRevokeTarget] = useState(null); // link awaiting revoke confirmation
   const [conversationRequest, setConversationRequest] = useState(null); // request id with open thread
+  const [conversationOpened, setConversationOpened] = useState({}); // request id → thread mounted at least once (draft preserved)
   const [permDialog, setPermDialog] = useState(null); // {type, caregiverUid, choice} before sending
   const [permRequests, setPermRequests] = useState([]); // caregiver permission requests awaiting my answer
 
@@ -403,11 +404,12 @@ export default function FamilyBridgePage() {
                     className="btn btn-secondary" style={{ minHeight: 44 }}
                     onClick={async () => {
                       // Migrate any legacy single reply into the conversation on first open
-                      try { await migrateLegacyReply(r.id); } catch { /* ignore */ }
+                      if (conversationRequest !== r.id) { try { await migrateLegacyReply(r.id); } catch { /* ignore */ } }
+                      setConversationOpened((s) => ({ ...s, [r.id]: true }));
                       setConversationRequest(conversationRequest === r.id ? null : r.id);
                     }}
                   >
-                    💬 Open conversation
+                    {conversationRequest === r.id ? '🔼 Close conversation' : '💬 Open conversation'}
                   </button>
                   {undeliverable && (
                     <button
@@ -438,8 +440,14 @@ export default function FamilyBridgePage() {
                   )}
                   <span style={{ color: 'var(--muted)', fontSize: '0.85rem' }}>{timeAgo(r.createdAt)}</span>
                 </div>
-                {conversationRequest === r.id && (
-                  <div style={{ marginTop: 10, borderTop: '1px solid var(--line)', paddingTop: 10 }}>
+                {/* Conversation stays mounted when created (hidden via CSS) so the unsent
+                    draft is preserved when collapsed; controls above remain accessible. */}
+                {conversationOpened[r.id] && (
+                  <div style={{ marginTop: 10, display: conversationRequest === r.id ? 'block' : 'none', borderTop: '1px solid var(--line)', paddingTop: 10 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                      <h4 style={{ margin: 0 }}>💬 Conversation with your family member</h4>
+                      <button className="btn btn-ghost" style={{ minHeight: 40 }} onClick={() => setConversationRequest(null)}>🔼 Close conversation</button>
+                    </div>
                     <AssistanceRequestConversation requestId={r.id} />
                   </div>
                 )}
