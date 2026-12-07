@@ -77,15 +77,27 @@ async function updateFamilyLinkStatus({ uid, linkId, status }) {
   return r;
 }
 
-/** Patient updates granular permissions for a caregiver link. */
+/** Patient updates granular permissions for a caregiver link.
+ * Transactional (Fix 7): ownership, active status and the permission payload are
+ * validated inside the transaction — a concurrently revoked link can never receive
+ * a permission update. */
 async function updateFamilyPermissions({ uid, linkId, permissions }) {
   const ref = db().collection('familyLinks').doc(linkId);
-  const snap = await ref.get();
-  if (!snap.exists) return { ok: false, error: 'not_found' };
-  if (snap.data().patientUid !== uid) return { ok: false, error: 'forbidden' };
   const clean = {};
   for (const p of PERMISSIONS) if (permissions?.[p] !== undefined) clean[p] = Boolean(permissions[p]);
-  await ref.update({ permissions: clean, updatedAt: FieldValue.serverTimestamp() });
+  try {
+    await db().runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists) throw new TypedTxError('not_found');
+      const data = snap.data();
+      if (data.patientUid !== uid) throw new TypedTxError('forbidden');
+      if (data.status !== 'active') throw new TypedTxError('no_active_link');
+      tx.update(ref, { permissions: clean, updatedAt: FieldValue.serverTimestamp() });
+    });
+  } catch (err) {
+    if (err instanceof TypedTxError) return { ok: false, error: err.code };
+    throw err;
+  }
   return { ok: true };
 }
 
@@ -595,6 +607,11 @@ async function migrateLegacyReply({ uid, requestId }) {
 
 const TEMP_PERMISSION_OPS = ['book_appointment', 'reschedule_appointment', 'cancel_appointment', 'view_appointments', 'view_queue', 'view_scanned_appointments'];
 
+/** Typed error carrier so in-transaction failures keep their error codes. */
+class TypedTxError extends Error {
+  constructor(code) { super(code); this.code = code; }
+}
+
 // Duration bounds: default 24h, hard server-side max 72h. Malformed explicitly
 // supplied durations are REJECTED, not silently accepted — a NaN duration would
 // otherwise produce an expiry of Infinity-in-past semantics (never expires).
@@ -682,40 +699,96 @@ async function requestTemporaryPermission({ uid, requestId, operation }) {
   return { ok: true };
 }
 
-/** Patient approves/declines a caregiver's permission request. */
+/** Patient approves/declines a caregiver's permission request.
+ * ATOMIC (Fix 6): the status flip and the temporary-permission grant commit in ONE
+ * transaction — two concurrent approvals cannot both succeed, approve/decline cannot
+ * interleave, and the permission is never marked approved while the grant failed.
+ * Notifications are written after the transaction so they never corrupt state. */
 async function respondPermissionRequest({ uid, requestId, permRequestId, approve }) {
   const ref = db().collection('assistanceRequests').doc(requestId);
   const snap = await ref.get();
   if (!snap.exists) return { ok: false, error: 'not_found' };
   const reqData = snap.data();
   if (reqData.patientUid !== uid) return { ok: false, error: 'forbidden' };
+  if (['completed', 'cancelled'].includes(reqData.status)) return { ok: false, error: 'request_closed' };
   const prRef = ref.collection('permissionRequests').doc(permRequestId);
-  const prSnap = await prRef.get();
-  if (!prSnap.exists) return { ok: false, error: 'not_found' };
-  const pr = prSnap.data();
-  if (pr.status !== 'pending') return { ok: false, error: 'already_responded' };
-  await prRef.update({
-    status: approve ? 'approved' : 'declined',
-    respondedAt: FieldValue.serverTimestamp(),
-  });
+
+  // Pre-validate the caregiver's relationship outside the tx for fast, friendly errors
+  const prPre = (await prRef.get()).data();
+  if (!prPre) return { ok: false, error: 'not_found' };
+  if (prPre.status !== 'pending') return { ok: false, error: 'already_responded' };
   if (approve) {
-    const g = await grantTemporaryPermission({
-      uid, requestId, caregiverUid: pr.caregiverUid,
-      operation: pr.operation, durationHours: 24,
+    const dur = resolveDurationHours(TEMP_PERM_DEFAULT_HOURS);
+    const linkSnap = await db().collection('familyLinks')
+      .where('patientUid', '==', uid).where('caregiverUid', '==', prPre.caregiverUid).get();
+    if (!linkSnap.docs.some((d) => d.data().status === 'active')) return { ok: false, error: 'no_active_link' };
+  }
+
+  const expiresAt = new Date(Date.now() + TEMP_PERM_DEFAULT_HOURS * 3600 * 1000);
+  const permRef = ref.collection('temporaryPermissions').doc(prPre.caregiverUid + '_' + prPre.operation);
+  let declinedCaregiver = null;
+
+  try {
+    await db().runTransaction(async (tx) => {
+      const prSnap = await tx.get(prRef);
+      if (!prSnap.exists) throw new TypedTxError('not_found');
+      const pr = prSnap.data();
+      if (pr.status !== 'pending') throw new TypedTxError('already_responded'); // single-decision
+      const reqTx = await tx.get(ref);
+      if (!reqTx.exists) throw new TypedTxError('not_found');
+      if (['completed', 'cancelled'].includes(reqTx.data().status)) throw new TypedTxError('request_closed');
+
+      if (approve) {
+        // The permission doc is the contention point for concurrent approvals of
+        // different permission requests with the same operation — last write wins
+        // only if this transaction commits, and the loser's whole tx rolls back.
+        const permSnap = await tx.get(permRef);
+        if (permSnap.exists && permSnap.data().status === 'active') {
+          const expMs = permSnap.data().expiresAt?.toMillis?.() ?? null;
+          if (typeof expMs === 'number' && Date.now() < expMs) throw new TypedTxError('already_responded');
+        }
+        tx.update(prRef, { status: 'approved', respondedAt: FieldValue.serverTimestamp() });
+        tx.set(permRef, {
+          caregiverUid: pr.caregiverUid,
+          operation: pr.operation,
+          status: 'active',
+          grantedAt: FieldValue.serverTimestamp(),
+          expiresAt,
+          usedAt: null,
+        });
+      } else {
+        tx.update(prRef, { status: 'declined', respondedAt: FieldValue.serverTimestamp() });
+        declinedCaregiver = pr.caregiverUid;
+      }
     });
-    if (!g.ok) return g;
-  } else {
+  } catch (err) {
+    if (err instanceof TypedTxError) return { ok: false, error: err.code };
+    throw err;
+  }
+
+  // Notifications AFTER the committed state — never compromise the permission itself
+  if (approve) {
     await db().collection('notifications').add({
-      recipientUid: pr.caregiverUid,
+      recipientUid: prPre.caregiverUid,
+      type: 'permission_granted',
+      title: 'Permission granted',
+      body: `The patient allowed you to ${prPre.operation.replace(/_/g, ' ')} for this request.`,
+      requestId,
+      read: false,
+      createdAt: FieldValue.serverTimestamp(),
+    }).catch((e) => console.error('[CareLingo FamilyBridge] grant notification failed:', e.message));
+  } else if (declinedCaregiver) {
+    await db().collection('notifications').add({
+      recipientUid: declinedCaregiver,
       type: 'permission_declined',
       title: 'Permission declined',
       body: 'The patient did not grant this permission.',
       requestId,
       read: false,
       createdAt: FieldValue.serverTimestamp(),
-    });
+    }).catch((e) => console.error('[CareLingo FamilyBridge] decline notification failed:', e.message));
   }
-  return { ok: true, approved: !!approve };
+  return { ok: true, approved: !!approve, expiresAt: approve ? expiresAt.toISOString() : null };
 }
 
 /**
