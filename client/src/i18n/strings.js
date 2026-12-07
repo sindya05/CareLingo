@@ -288,6 +288,51 @@ const T = {
   'rec.findRoom': { en: 'Find your consultation room', ms: 'Cari bilik konsultasi anda', ta: 'உங்கள் அறையைக் கண்டுபிடி', zh: '找到您的诊室' },
   'rec.reviewCard': { en: 'Review your scanned appointment card', ms: 'Semak kad imbasan anda', ta: 'ஸ்கேன் செய்த அட்டையை மதிப்பிடு', zh: '查看扫描的预约卡' },
 
+  // Receptionist interface
+  'ai.enableVoice': { en: '🔊 Enable Voice Assistant', ms: '🔊 Aktifkan Pembantu Suara', ta: '🔊 குரல் உதவியாளரை இயக்கவும்', zh: '🔊 启用语音助手' },
+  'ai.voiceTitle': { en: '🎤 Enable Voice Assistant', ms: '🎤 Aktifkan Pembantu Suara', ta: '🎤 குரல் உதவியாளரை இயக்கவும்', zh: '🎤 启用语音助手' },
+  'ai.voiceExplain': {
+    en: 'Tap the button below to activate voice. I will speak to you and listen to your voice. Your recordings are never stored. You can also type your message instead.',
+    ms: 'Tekan butang di bawah untuk aktifkan suara. Saya akan bercakap dan mendengar suara anda. Rakaman anda tidak pernah disimpan. Anda juga boleh taip mesej.',
+    ta: 'கீழே உள்ள பொத்தானை அழுத்தி குரலை இயக்கவும். நான் பேசுவேன், உங்கள் குரலைக் கேட்பேன். உங்கள் பதிவுகள் சேமிக்கப்படாது. நீங்கள் தட்டச்சு செய்யலாம்.',
+    zh: '点击下面的按钮启用语音。我会和您说话并聆听您的声音。您的录音不会被保存。您也可以打字。',
+  },
+  'ai.diagnostics': { en: '🔧 Having audio problems? Run diagnostics', ms: '🔧 Masalah audio? Jalankan diagnostik', ta: '🔧 ஒலி பிரச்சனையா? பரிசோதனை செய்யுங்கள்', zh: '🔧 音频有问题？运行诊断' },
+  'ai.conversation': { en: 'Conversation', ms: 'Perbualan', ta: 'உரையாடல்', zh: '对话' },
+  'ai.typePlaceholder': { en: 'Or type your message here…', ms: 'Atau taip mesej anda di sini…', ta: 'அல்லது இங்கே உங்கள் செய்தியை தட்டச்சு செய்யுங்கள்…', zh: '或在此输入您的消息……' },
+  'ai.send': { en: 'Send', ms: 'Hantar', ta: 'அனுப்பு', zh: '发送' },
+  'ai.clear': { en: '🗑️ Clear conversation', ms: '🗑️ Kosongkan perbualan', ta: '🗑️ உரையாடலை அழிக்கவும்', zh: '🗑️ 清空对话' },
+  'ai.requestHuman': { en: '🙋 Request human assistance', ms: '🙋 Minta bantuan manusia', ta: '🙋 மனித உதவி கோருங்கள்', zh: '🙋 请求人工协助' },
+  'ai.voiceLanguage': { en: 'Voice language:', ms: 'Bahasa suara:', ta: 'குரல் மொழி:', zh: '语音语言：' },
+  'ai.tapToSpeak': { en: '🎙️ Tap to speak', ms: '🎙️ Tekan untuk bercakap', ta: '🎙️ தட்டி பேசுங்கள்', zh: '🎙️ 点击说话' },
+  'ai.emptyHint': {
+    en: 'Press the microphone or type below.',
+    ms: 'Tekan mikrofon atau taip di bawah.',
+    ta: 'மைக்கையை அழுத்தவும் அல்லது கீழே தட்டச்சு செய்யுங்கள்.',
+    zh: '按麦克风或在下方打字。',
+  },
+
+  // Scanner
+  'scan.title': { en: 'Scan Appointment Card', ms: 'Imbas Kad Temu Janji', ta: 'முன்பதிவு அட்டையை ஸ்கேன் செய்யுங்கள்', zh: '扫描预约卡' },
+  'scan.explain': {
+    en: 'Take a photo of your appointment card. I will read the details for you — you can correct them before saving.',
+    ms: 'Ambil foto kad temu janji anda. Saya akan baca butirannya — anda boleh betulkan sebelum simpan.',
+    ta: 'உங்கள் முன்பதிவு அட்டையின் புகைப்படம் எடுங்கள். நான் விவரங்களைப் படிப்பேன் — சேமிப்பதற்கு முன் திருத்தலாம்.',
+    zh: '拍摄您的预约卡。我会为您读取信息 — 保存前可以修改。',
+  },
+  'scan.camera': { en: '📷 Use camera', ms: '📷 Guna kamera', ta: '📷 கேமரா பயன்படுத்து', zh: '📷 使用相机' },
+  'scan.upload': { en: '🖼️ Upload photo', ms: '🖼️ Muat naik foto', ta: '🖼️ புகைப்படம் பதிவேற்று', zh: '🖼️ 上传照片' },
+  'scan.reading': { en: 'Reading the card…', ms: 'Membaca kad…', ta: 'அட்டையைப் படிக்கிறது…', zh: '正在读取卡片……' },
+  'scan.review': { en: 'Please check these details before saving:', ms: 'Sila semak butiran ini sebelum simpan:', ta: 'சேமிப்பதற்கு முன் இந்த விவரங்களைச் சரிபார்க்கவும்:', zh: '保存前请核对以下信息：' },
+  'scan.save': { en: '💾 Save appointment', ms: '💾 Simpan temu janji', ta: '💾 முன்பதிவை சேமிக்கவும்', zh: '💾 保存预约' },
+  'scan.saved': { en: 'Saved to your scanned appointments.', ms: 'Disimpan ke senarai imbasan anda.', ta: 'உங்கள் ஸ்கேன் பட்டியலில் சேமிக்கப்பட்டது.', zh: '已保存到您的扫描记录。' },
+  'scan.notACard': {
+    en: 'This does not look like an appointment card. Please try again with a clearer photo.',
+    ms: 'Ini bukan kad temu janji. Cuba lagi dengan foto yang lebih jelas.',
+    ta: 'இது முன்பதிவு அட்டையாக தெரியவில்லை. தெளிவான புகைப்படத்துடன் மீண்டும் முயற்சிக்கவும்.',
+    zh: '这看起来不是预约卡。请用更清晰的照片重试。',
+  },
+
 };
 
 /** Translate a key into the given language (falls back to English, then the key). */

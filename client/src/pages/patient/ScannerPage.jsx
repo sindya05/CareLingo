@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import DemoBanner from '../../components/DemoBanner';
+import { tFor } from '../../i18n/strings';
 import { useApp, LANGUAGES } from '../../context/AppContext';
 import { useAuth } from '../../context/AuthContext';
 import { useCareLingoTts } from '../../hooks/useCareLingoVoice';
@@ -42,6 +43,7 @@ let lastSummaryRef = { current: '' };
 
 export default function ScannerPage() {
   const { language } = useApp();
+  const t = tFor(language);
   const { user } = useAuth();
   const tts = useCareLingoTts({ language, slow: false });
   const cameraInputRef = useRef(null);
@@ -168,12 +170,12 @@ export default function ScannerPage() {
 
   return (
     <div className="page" style={{ maxWidth: 680 }}>
-      <div className="page-title"><span style={{ fontSize: '1.8rem' }}>🎫</span><h1>Scan Appointment Card</h1></div>
+      <div className="page-title"><span style={{ fontSize: '1.8rem' }}>🎫</span><h1>{t('scan.title')}</h1></div>
 
       {/* Consent before sending card images to the vision service */}
       {!consentGiven && (
         <div className="card" style={{ marginBottom: '1.2rem' }}>
-          <h3>📷 Allow card scanning?</h3>
+          <h3>📷 {t('scan.explain')}</h3>
           <p style={{ color: 'var(--muted)', fontSize: '0.98rem' }}>
             A photo of your appointment card is sent securely to our AI vision service (ILMU) to read
             the text. The photo is <strong>never stored</strong> by CareLingo and only the extracted
@@ -206,7 +208,7 @@ export default function ScannerPage() {
       {phase === 'processing' && (
         <div className="card empty-state">
           <div className="big">🔍</div>
-          <p><strong>Reading your card…</strong></p>
+          <p><strong>{t('scan.reading')}</strong></p>
           <p style={{ color: 'var(--muted)' }}>This usually takes a few seconds.</p>
           {imageUrl && <img src={imageUrl} alt="Your appointment card" style={{ maxWidth: '100%', borderRadius: 12, marginTop: 12 }} />}
           <button className="btn btn-ghost" style={{ marginTop: 12 }} onClick={() => { setPhase('capture'); setImageUrl(null); }}>
@@ -239,7 +241,7 @@ export default function ScannerPage() {
           )}
 
           <div className="card" style={{ marginBottom: '1.2rem' }}>
-            <h3>✅ Check the extracted details</h3>
+            <h3>✅ {t('scan.review')}</h3>
             <p style={{ color: 'var(--muted)', fontSize: '0.92rem', marginBottom: '1rem' }}>
               ⚠ marks fields the AI was unsure about — please correct them before saving.
               Nothing is saved until you press Confirm.

@@ -27,7 +27,7 @@ const server = http.createServer(async (req, res) => {
       // Convert Anthropic messages (with tool_use / tool_result blocks) to OpenAI format
       const messages = [];
       if (sys) messages.push({ role: 'system', content: sys });
-      for (const msg of m.messages || []) {
+      for (const msg of (m.messages || []).map(x => ({ ...x, content: x.content }))) {
         if (msg.role === 'assistant') {
           const toolUses = (msg.content || []).filter((b) => b.type === 'tool_use');
           const text = flatten(msg.content);
@@ -41,8 +41,8 @@ const server = http.createServer(async (req, res) => {
             messages.push({ role: 'assistant', content: text });
           }
         } else if (msg.role === 'user') {
-          const toolResults = (msg.content || []).filter((b) => b.type === 'tool_result');
-          if (toolResults.length && Array.isArray(msg.content)) {
+          const toolResults = Array.isArray(msg.content) ? msg.content.filter((b) => b.type === 'tool_result') : [];
+          if (toolResults.length) {
             for (const tr of toolResults) {
               messages.push({ role: 'tool', tool_call_id: tr.tool_use_id, content: tr.content ? flatten(tr.content) : '' });
             }
@@ -91,4 +91,5 @@ const server = http.createServer(async (req, res) => {
     } catch (e) { res.writeHead(502, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ type: 'error', error: { message: e.message } })); }
   });
 });
-server.listen(PORT, () => console.log('[ILMU shim] Anthropic-protocol endpoint (tools supported) on http://localhost:' + PORT + ' -> ' + process.env.ILMU_AI_API_URL));
+// Bind ONLY to loopback — never exposed to the network or in production deployments
+server.listen(PORT, '127.0.0.1', () => console.log('[ILMU shim] Anthropic-protocol endpoint (tools supported) on http://localhost:' + PORT + ' -> ' + process.env.ILMU_AI_API_URL));

@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import Receptionist, { VoiceWave, MicButton } from '../../components/Receptionist';
 import DemoBanner from '../../components/DemoBanner';
 import { useApp, LANGUAGES } from '../../context/AppContext';
+import { tFor } from '../../i18n/strings';
 import { useAuth } from '../../context/AuthContext';
 import { useCareLingoTts, useVoiceInput } from '../../hooks/useCareLingoVoice';
 import { sendReceptionistMessage, aiStatus } from '../../services/aiClient';
@@ -40,6 +41,7 @@ const QUICK_ACTIONS = [
 export default function ReceptionistPage() {
   const navigate = useNavigate();
   const { language, setLanguage, conversation, addMessage, clearConversation } = useApp();
+  const t = tFor(language);
   const { user, demoMode } = useAuth();
   const [state, setState] = useState('idle'); // idle|listening|processing|speaking|error
   const [textInput, setTextInput] = useState('');
@@ -558,7 +560,7 @@ export default function ReceptionistPage() {
       </div>
 
       <div style={{ display: 'flex', gap: '0.7rem', alignItems: 'center', marginBottom: '1.4rem', flexWrap: 'wrap' }}>
-        <label htmlFor="tts-lang" style={{ fontWeight: 600 }}>Voice language:</label>
+        <label htmlFor="tts-lang" style={{ fontWeight: 600 }}>{t('ai.voiceLanguage')}</label>
         <select id="tts-lang" className="select" style={{ maxWidth: 220 }} value={language || 'en'} onChange={(e) => setLanguage(e.target.value)}>
           {LANGUAGES.map((l) => <option key={l.code} value={l.code}>{l.native} ({l.enName})</option>)}
         </select>
@@ -607,7 +609,7 @@ export default function ReceptionistPage() {
         </div>
       )}
 
-      <h2 style={{ fontSize: '1.2rem' }}>Conversation</h2>
+      <h2 style={{ fontSize: '1.2rem' }}>{t('ai.conversation')}</h2>
       <div className="chat-log" ref={logRef} aria-live="polite">
         {conversation.length === 0 && (
           <div className="empty-state">
@@ -651,18 +653,18 @@ export default function ReceptionistPage() {
       >
         <input
           className="input" style={{ flex: 1 }}
-          placeholder="Or type your message here…"
+          placeholder={t('ai.typePlaceholder')}
           value={textInput}
           onChange={(e) => setTextInput(e.target.value)}
-          aria-label="Type a message"
+          aria-label={t('ai.send')}
           maxLength={500}
         />
-        <button type="submit" className="btn btn-primary" disabled={!textInput.trim() || busyRef.current}>Send</button>
+        <button type="submit" className="btn btn-primary" disabled={!textInput.trim() || busyRef.current}>{t('ai.send')}</button>
       </form>
 
       <div style={{ display: 'flex', gap: '0.8rem', marginTop: '1.2rem', flexWrap: 'wrap' }}>
-        <button className="btn btn-ghost" onClick={clearAll} disabled={!conversation.length}>🗑️ Clear conversation</button>
-        <Link to="/app/help" className="btn btn-danger">🙋 Request human assistance</Link>
+        <button className="btn btn-ghost" onClick={clearAll} disabled={!conversation.length}>{t('ai.clear')}</button>
+        <Link to="/app/help" className="btn btn-danger">{t('ai.requestHuman')}</Link>
       </div>
 
       {demoMode && (
