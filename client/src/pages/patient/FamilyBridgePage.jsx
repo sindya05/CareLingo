@@ -16,6 +16,7 @@ import {
   grantTemporaryPermission,
 } from '../../services/familyBridgeClient';
 import AssistanceRequestConversation from '../../components/AssistanceRequestConversation';
+import { tFor } from '../../i18n/strings';
 
 const PERMISSION_LABELS = {
   view_appointments: 'See my upcoming appointments',
@@ -37,15 +38,23 @@ const RELATIONSHIP_LABELS = {
   sister: 'sister', relative: 'relative', trusted_caregiver: 'trusted caregiver', other: 'carer',
 };
 
-const ASSISTANCE_TYPES = [
-  ['book_appointment', '📅 Help me book an appointment'],
-  ['understand_card', '📄 Help me understand my card'],
-  ['manage_visit', '🏥 Help me manage my visit'],
-  ['transportation', '🚗 Help with transportation'],
-  ['contact_me', '📞 Please contact me'],
-  ['other', '❓ Other assistance'],
-];
+const ASSISTANCE_TYPE_KEYS = {
+  book_appointment: 'fb.type.help_book',
+  understand_card: 'fb.type.help_card',
+  manage_visit: 'fb.type.help_visit',
+  transportation: 'fb.type.help_transport',
+  contact_me: 'fb.type.help_contact',
+  other: 'fb.type.help_other',
+};
+const ASSISTANCE_TYPES = Object.entries(ASSISTANCE_TYPE_KEYS);
 
+const STATUS_KEYS = {
+  pending: 'status.waiting',
+  acknowledged: 'status.staffJoined',
+  in_progress: 'status.inProgress',
+  completed: 'status.completed',
+  cancelled: 'status.cancelled',
+};
 const STATUS_LABELS = {
   pending: 'Waiting for reply',
   acknowledged: 'Acknowledged',
@@ -66,6 +75,7 @@ function timeAgo(ts) {
 export default function FamilyBridgePage() {
   const { user } = useAuth();
   const { language } = useApp();
+  const t = tFor(language);
   const tts = useCareLingoTts({ language: language || 'en' });
   const [links, setLinks] = useState([]);
   const [requests, setRequests] = useState([]);
@@ -213,7 +223,7 @@ export default function FamilyBridgePage() {
   };
 
   const speakReply = (r) => {
-    const label = ASSISTANCE_TYPES.find(([t]) => t === r.type)?.[1] || r.type;
+    const label = t(ASSISTANCE_TYPE_KEYS[r.type] || '') || r.type;
     const status = STATUS_LABELS[r.status] || r.status;
     const text = r.response
       ? `Your family replied about "${label}": ${r.response}. Status: ${status}.`
@@ -224,8 +234,8 @@ export default function FamilyBridgePage() {
 
   return (
     <div className="page" style={{ maxWidth: 680 }}>
-      <div className="page-title"><span style={{ fontSize: '1.8rem' }}>👨‍👩‍👧</span><h1>Family Bridge</h1></div>
-      {user?.name && <p style={{ color: 'var(--muted)', marginTop: -8 }}>Let your family help you, {user.name}. 👋</p>}
+      <div className="page-title"><span style={{ fontSize: '1.8rem' }}>👨‍👩‍👧</span><h1>{t('fb.title')}</h1></div>
+      {user?.name && <p style={{ color: 'var(--muted)', marginTop: -8 }}>{t('fb.letFamilyHelp')}, {user.name}. 👋</p>}
 
       {error && (
         <div className="notice" style={{ borderColor: '#fecaca', background: '#fef2f2', color: '#b91c1c' }}>⚠️ {error}</div>
@@ -233,13 +243,13 @@ export default function FamilyBridgePage() {
 
       {/* Step 1: generate invitation */}
       <div className="card" style={{ marginBottom: '1.2rem' }}>
-        <h3>➕ Add a family member</h3>
+        <h3>{t('fb.addFamily')}</h3>
         <p style={{ color: 'var(--muted)', fontSize: '0.95rem' }}>
           Tap the button, then read the code to your family member. They enter it in their
           Family Portal to send you a request.
         </p>
         {!invitation ? (
-          <button className="btn btn-primary" onClick={generateInvitation}>🔢 Show my invitation code</button>
+          <button className="btn btn-primary" onClick={generateInvitation}>{t('fb.showCode')}</button>
         ) : (
           <div style={{ textAlign: 'center' }}>
             <div style={{ fontSize: '2.2rem', fontWeight: 800, letterSpacing: '0.25em', color: 'var(--teal-700)', margin: '0.6rem 0' }}>
@@ -272,7 +282,7 @@ export default function FamilyBridgePage() {
       )}
 
       {/* Connected family */}
-      <h2 style={{ fontSize: '1.2rem' }}>My family members</h2>
+      <h2 style={{ fontSize: '1.2rem' }}>{t('fb.myFamily')}</h2>
       {loading && <div className="card empty-state">⏳ Loading…</div>}
       {!loading && active.length === 0 && (
         <div className="card empty-state">
@@ -308,7 +318,7 @@ export default function FamilyBridgePage() {
                 style={{ minHeight: 44 }}
                 onClick={() => { setShowPermissions(showPermissions === link.id ? null : link.id); setPermissionDraft({ ...(link.permissions || {}) }); }}
               >
-                ⚙️ Choose what they can do
+                {t('fb.choosePermissions')}
               </button>
               <button className="btn btn-danger" style={{ minHeight: 44 }} disabled={busy} onClick={() => setRevokeTarget(link)}>🚫 Remove</button>
             </div>
@@ -337,9 +347,9 @@ export default function FamilyBridgePage() {
 
       {/* Request assistance */}
       <div className="card" style={{ marginTop: '1.4rem' }}>
-        <h3>🙋 Ask my family for help</h3>
+        <h3>{t('fb.askHelp')}</h3>
         {active.length === 0 ? (
-          <p style={{ color: 'var(--muted)', fontSize: '0.95rem' }}>Connect a family member first, then you can ask them for help here.</p>
+          <p style={{ color: 'var(--muted)', fontSize: '0.95rem' }}>{t('fb.connectFirst')}</p>
         ) : (
           <>
             <div className="grid grid-2">
@@ -358,13 +368,13 @@ export default function FamilyBridgePage() {
               <div style={{ marginTop: 10 }}>
                 <textarea
                   className="input"
-                  placeholder="Add a message (optional)…"
+                  placeholder={t('fb.addMessagePlaceholder')}
                   rows={2}
                   value={assistanceMsg}
                   onChange={(e) => setAssistanceMsg(e.target.value)}
                   style={{ marginBottom: 8, width: '100%' }}
                 />
-                <button className="btn btn-primary" disabled={busy} onClick={sendAssistance}>📤 Send request</button>
+                <button className="btn btn-primary" disabled={busy} onClick={sendAssistance}>{t('fb.sendRequest')}</button>
               </div>
             )}
             {sentNote && (
@@ -384,7 +394,7 @@ export default function FamilyBridgePage() {
       {/* My assistance requests — live status + caregiver replies */}
       {requests.length > 0 && (
         <div className="card" style={{ marginTop: '1.2rem' }}>
-          <h3>📋 My help requests</h3>
+          <h3>{t('fb.myRequests')}</h3>
           {requests.map((r) => {
             const undeliverable = Array.isArray(r.recipients) && r.recipients.length === 0
               && ['pending', 'acknowledged', 'in_progress'].includes(r.status);
@@ -392,10 +402,10 @@ export default function FamilyBridgePage() {
               <div key={r.id} style={{ padding: '0.6rem 0', borderBottom: '1px solid var(--line)' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap' }}>
                   <span>
-                    {ASSISTANCE_TYPES.find(([t]) => t === r.type)?.[1] || r.type}
+                    {t(ASSISTANCE_TYPE_KEYS[r.type] || '') || r.type}
                     {r.message ? ` — “${r.message}”` : ''}
                   </span>
-                  <span className={`badge ${r.status === 'completed' ? 'badge-ok' : ''}`}>{STATUS_LABELS[r.status] || r.status}</span>
+                  <span className={`badge ${r.status === 'completed' ? 'badge-ok' : ''}`}>{t(STATUS_KEYS[r.status] || '') || STATUS_LABELS[r.status] || r.status}</span>
                 </div>
                 {undeliverable && (
                   <div className="notice" style={{ marginTop: 6, borderColor: '#fde68a', background: '#fffbeb', color: '#92400e', fontSize: '0.9rem' }}>
@@ -412,7 +422,7 @@ export default function FamilyBridgePage() {
                       setConversationRequest(conversationRequest === r.id ? null : r.id);
                     }}
                   >
-                    {conversationRequest === r.id ? '🔼 Close conversation' : '💬 Open conversation'}
+                    {conversationRequest === r.id ? t('fb.closeConversation') : t('fb.openConversation')}
                   </button>
                   {undeliverable && (
                     <button
@@ -448,8 +458,8 @@ export default function FamilyBridgePage() {
                 {conversationOpened[r.id] && (
                   <div style={{ marginTop: 10, display: conversationRequest === r.id ? 'block' : 'none', borderTop: '1px solid var(--line)', paddingTop: 10 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                      <h4 style={{ margin: 0 }}>💬 Conversation with your family member</h4>
-                      <button className="btn btn-ghost" style={{ minHeight: 40 }} onClick={() => setConversationRequest(null)}>🔼 Close conversation</button>
+                      <h4 style={{ margin: 0 }}>{t('fb.conversation')}</h4>
+                      <button className="btn btn-ghost" style={{ minHeight: 40 }} onClick={() => setConversationRequest(null)}>{t('fb.closeConversation')}</button>
                     </div>
                     <AssistanceRequestConversation requestId={r.id} />
                   </div>
@@ -467,8 +477,8 @@ export default function FamilyBridgePage() {
                   };
                   return (
                   <div key={p.id} className="notice" style={{ marginTop: 8, borderColor: '#93c5fd', background: '#eff6ff' }}>
-                    🔑 <strong>{p.caregiverName || 'Your family member'}{rel}</strong> asks permission to{' '}
-                    <strong>{p.operation.replace(/_/g, ' ')}</strong> for this request.
+                    🔑 <strong>{p.caregiverName || 'Your family member'}{rel}</strong> {t('fb.permAsk')}{' '}
+                    <strong>{p.operation.replace(/_/g, ' ')}</strong> {t('fb.permForRequest')}
                     <div style={{ fontSize: '0.9rem', color: 'var(--muted)', marginTop: 4 }}>
                       They want to {OP_EXPLAIN[p.operation] || p.operation.replace(/_/g, ' ')}. Approving lets them do this
                       for 24 hours; “Always allow” keeps it on until you change it under “Choose what they can do”.
@@ -482,13 +492,13 @@ export default function FamilyBridgePage() {
                             const { respondPermissionRequest } = await import('../../services/familyBridgeClient');
                             await respondPermissionRequest(r.id, p.id, true);
                             setPermRequests((prev) => prev.filter((x) => x.id !== p.id));
-                            setSentNote({ ok: true, text: 'Approved — they can help with this request for 24 hours.' });
+                            setSentNote({ ok: true, text: t('fb.approvedTemp') });
                             setTimeout(() => setSentNote(null), 6000);
                           } catch (e) { setError(e.message); }
                           setBusy(false);
                         }}
                       >
-                        ✅ Approve (this request, 24h)
+                        {t('fb.approveTemp')}
                       </button>
                       <button
                         className="btn btn-secondary" style={{ minHeight: 46 }} disabled={busy}
@@ -506,13 +516,13 @@ export default function FamilyBridgePage() {
                             const { respondPermissionRequest } = await import('../../services/familyBridgeClient');
                             await respondPermissionRequest(r.id, p.id, true);
                             setPermRequests((prev) => prev.filter((x) => x.id !== p.id));
-                            setSentNote({ ok: true, text: 'Approved — they can always do this now. You can change it anytime under “Choose what they can do”.' });
+                            setSentNote({ ok: true, text: t('fb.approvedAlways') });
                             setTimeout(() => setSentNote(null), 6000);
                           } catch (e) { setError(e.message); }
                           setBusy(false);
                         }}
                       >
-                        🔐 Always allow this
+                        {t('fb.approveAlways')}
                       </button>
                       <button
                         className="btn btn-danger" style={{ minHeight: 46 }} disabled={busy}
@@ -526,7 +536,7 @@ export default function FamilyBridgePage() {
                           setBusy(false);
                         }}
                       >
-                        ✖ Decline
+                        {t('fb.decline')}
                       </button>
                     </div>
                   </div>
