@@ -258,6 +258,27 @@ const T = {
     zh: '已批准 — 现在他们始终可以这样做。您可以随时更改。',
   },
 
+  // Intelligent dashboard
+  'dash.nextAppointment': {
+    en: 'Your next appointment', ms: 'Temu janji seterusnya anda', ta: 'உங்கள் அடுத்த முன்பதிவு', zh: '您的下一个预约',
+  },
+  'dash.yourQueue': {
+    en: 'You are in the queue', ms: 'Anda dalam giliran', ta: 'நீங்கள் வரிசையில் உள்ளீர்கள்', zh: '您正在排队中',
+  },
+  'dash.queueNow': {
+    en: 'Now serving {n}', ms: 'Sedang dilayan {n}', ta: 'இப்போது வழங்கப்படுவது {n}', zh: '正在服务 {n}',
+  },
+  'dash.suggested': {
+    en: 'Suggested for you', ms: 'Cadangan untuk anda', ta: 'உங்களுக்கான பரிந்துரைகள்', zh: '为您推荐',
+  },
+  'rec.queueStatus': { en: 'Check queue status', ms: 'Semak status giliran', ta: 'வரிசை நிலையைப் பார்', zh: '查看排队状态' },
+  'rec.joinQueue': { en: 'Join the queue for today', ms: 'Sertai giliran hari ini', ta: 'இன்றைய வரிசையில் சேர்', zh: '加入今天的排队' },
+  'rec.reviewPermission': { en: 'Review a family permission request', ms: 'Semak permintaan kebenaran keluarga', ta: 'குடும்ப அனுமதி கோரிக்கையை மதிப்பிடு', zh: '查看家人权限请求' },
+  'rec.familyReply': { en: "Listen to your family's reply", ms: 'Dengar balasan keluarga', ta: 'குடும்ப பதிலைக் கேள்', zh: '收听家人的回复' },
+  'rec.continueStaff': { en: 'Continue talking to clinic staff', ms: 'Teruskan sembang dengan staf', ta: 'ஊழியருடன் உரையாடலைத் தொடர்', zh: '继续与诊所员工交谈' },
+  'rec.findRoom': { en: 'Find your consultation room', ms: 'Cari bilik konsultasi anda', ta: 'உங்கள் அறையைக் கண்டுபிடி', zh: '找到您的诊室' },
+  'rec.reviewCard': { en: 'Review your scanned appointment card', ms: 'Semak kad imbasan anda', ta: 'ஸ்கேன் செய்த அட்டையை மதிப்பிடு', zh: '查看扫描的预约卡' },
+
 };
 
 /** Translate a key into the given language (falls back to English, then the key). */
