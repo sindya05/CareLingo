@@ -15,6 +15,7 @@ function respondError(res, code, message) {
     empty_message: 400, request_closed: 409, not_a_recipient: 400,
     invalid_operation: 400, request_already_pending: 409, already_responded: 409,
     no_permission: 403, permission_inactive: 403, permission_expired: 403,
+    invalid_duration: 400, duration_exceeds_max: 400,
   };
   return res.status(statusMap[code] || 400).json({ error: message || code, code });
 }
@@ -155,7 +156,7 @@ router.put('/assistance/:id/messages/read', verifyAuth(false), async (req, res) 
 });
 
 router.post('/assistance/:id/migrate-reply', verifyAuth(false), async (req, res) => {
-  const r = await fb.migrateLegacyReply({ requestId: req.params.id });
+  const r = await fb.migrateLegacyReply({ uid: req.user.uid, requestId: req.params.id });
   if (!r.ok) return respondError(res, r.error);
   res.json(r);
 });

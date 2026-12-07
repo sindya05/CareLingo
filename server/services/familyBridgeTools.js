@@ -561,11 +561,14 @@ async function markMessagesRead({ uid, requestId }) {
 }
 
 /** One-time migration: legacy single `response` → first thread message (idempotent). */
-async function migrateLegacyReply({ requestId }) {
+async function migrateLegacyReply({ uid, requestId }) {
   const ref = db().collection('assistanceRequests').doc(requestId);
   const snap = await ref.get();
   if (!snap.exists) return { ok: false, error: 'not_found' };
   const data = snap.data();
+  // Authorisation: only an authenticated participant (patient or current recipient
+  // of the request) may trigger migration.
+  if (!uid || !assertParticipant(uid, data)) return { ok: false, error: 'forbidden' };
   if (!data.response) return { ok: true, migrated: false };
   const existing = await ref.collection('messages')
     .where('legacy', '==', true).limit(1).get();
@@ -592,12 +595,27 @@ async function migrateLegacyReply({ requestId }) {
 
 const TEMP_PERMISSION_OPS = ['book_appointment', 'reschedule_appointment', 'cancel_appointment', 'view_appointments', 'view_queue', 'view_scanned_appointments'];
 
+// Duration bounds: default 24h, hard server-side max 72h. Malformed explicitly
+// supplied durations are REJECTED, not silently accepted — a NaN duration would
+// otherwise produce an expiry of Infinity-in-past semantics (never expires).
+const TEMP_PERM_DEFAULT_HOURS = 24;
+const TEMP_PERM_MAX_HOURS = 72;
+function resolveDurationHours(raw) {
+  if (raw === undefined || raw === null || raw === '') return { hours: TEMP_PERM_DEFAULT_HOURS };
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return { error: 'invalid_duration' };
+  if (n > TEMP_PERM_MAX_HOURS) return { error: 'duration_exceeds_max', maxHours: TEMP_PERM_MAX_HOURS };
+  return { hours: n };
+}
+
 /**
  * Patient grants a temporary, request-scoped permission. Single-use for bookings:
  * consumed on the first successful authorised booking.
  */
-async function grantTemporaryPermission({ uid, requestId, caregiverUid, operation, durationHours = 24 }) {
+async function grantTemporaryPermission({ uid, requestId, caregiverUid, operation, durationHours = TEMP_PERM_DEFAULT_HOURS }) {
   if (!TEMP_PERMISSION_OPS.includes(operation)) return { ok: false, error: 'invalid_operation' };
+  const dur = resolveDurationHours(durationHours);
+  if (dur.error) return { ok: false, error: dur.error, ...(dur.maxHours ? { maxHours: dur.maxHours } : {}) };
   const ref = db().collection('assistanceRequests').doc(requestId);
   const snap = await ref.get();
   if (!snap.exists) return { ok: false, error: 'not_found' };
@@ -610,7 +628,7 @@ async function grantTemporaryPermission({ uid, requestId, caregiverUid, operatio
     .where('patientUid', '==', uid).where('caregiverUid', '==', caregiverUid).get();
   if (!linkSnap.docs.some((d) => d.data().status === 'active')) return { ok: false, error: 'no_active_link' };
 
-  const expiresAt = new Date(Date.now() + durationHours * 3600 * 1000);
+  const expiresAt = new Date(Date.now() + dur.hours * 3600 * 1000);
   await ref.collection('temporaryPermissions').doc(caregiverUid + '_' + operation).set({
     caregiverUid,
     operation,
@@ -717,8 +735,11 @@ async function checkTemporaryPermission({ caregiverUid, requestId, operation }) 
   if (!permSnap.exists) return { ok: false, error: 'no_permission' };
   const perm = permSnap.data();
   if (perm.status !== 'active') return { ok: false, error: 'permission_inactive' };
-  if (perm.expiresAt?.toDate && Date.now() > perm.expiresAt.toDate().getTime()) {
-    await permSnap.ref.update({ status: 'expired' });
+  // Missing, malformed or past expiry all invalidate. A corrupted/absent expiresAt
+  // must NEVER behave like "no expiry" (permanent permission) — fail closed.
+  const expMs = perm.expiresAt?.toMillis?.() ?? (perm.expiresAt instanceof Date ? perm.expiresAt.getTime() : null);
+  if (typeof expMs !== 'number' || !Number.isFinite(expMs) || Date.now() > expMs) {
+    await permSnap.ref.update({ status: 'expired' }).catch(() => {});
     return { ok: false, error: 'permission_expired' };
   }
   // The relationship must still be active at use-time
@@ -749,28 +770,78 @@ async function consumeTemporaryPermission({ requestId, caregiverUid, operation, 
 }
 
 /**
- * Caregiver books for the patient using a temporary request-scoped permission.
- * Falls back to the permanent permission check when no temporary grant exists.
+ * Caregiver books for the patient using a temporary (or permanent) permission.
+ *
+ * ATOMIC SINGLE-USE (Fix 9): when a temporary permission authorises the booking,
+ * validation and consumption happen INSIDE the booking transaction via the
+ * `reserveInTx` hook — booking and consumption commit together or not at all:
+ *   - booking fails  → the permission stays valid (no wrongful consumption);
+ *   - booking works  → the permission is consumed in the same commit, so a
+ *     simultaneous second request cannot reuse it (Firestore transactions are
+ *     serialised across all backend instances — replay-safe).
+ * The permission document is the contention point: both concurrent transactions
+ * must read+write it, so exactly one commits.
  */
 async function bookWithTemporaryPermission({ caregiverUid, requestId, date, time, doctorId, patientName }) {
+  const ref = db().collection('assistanceRequests').doc(requestId);
+  const reqSnap = await ref.get();
+  if (!reqSnap.exists) return { ok: false, error: 'not_found' };
+  const reqData = reqSnap.data();
+  const patientUid = reqData.patientUid;
+  if (!patientUid) return { ok: false, error: 'not_found' };
+
   const permCheck = await checkTemporaryPermission({ caregiverUid, requestId, operation: 'book_appointment' });
-  let patientUid, viaTemp = false;
+  let viaTemp = false;
   if (permCheck.ok) {
-    patientUid = permCheck.patientUid;
+    // Caregiver must be an authorised recipient of this request (revalidated in-tx too)
+    if (!reqData.recipients?.includes(caregiverUid)) return { ok: false, error: 'forbidden' };
     viaTemp = true;
+  } else if (!['no_permission', 'permission_inactive', 'permission_expired', 'request_closed'].includes(permCheck.error)) {
+    // not_found / forbidden etc. are terminal — do NOT fall back to permanent access
+    return { ok: false, error: permCheck.error };
   } else {
     // Fall back to the permanent book_appointments permission
-    const check = await checkCaregiverPermission({ caregiverUid, patientUid: null, permission: null });
-    // resolve patient from the request
-    const reqSnap = await db().collection('assistanceRequests').doc(requestId).get();
-    if (!reqSnap.exists) return { ok: false, error: 'not_found' };
-    patientUid = reqSnap.data().patientUid;
     const permanent = await checkCaregiverPermission({ caregiverUid, patientUid, permission: 'book_appointments' });
-    if (!permanent.ok) return { ok: false, error: permCheck.error !== 'no_permission' ? permCheck.error : 'permission_denied', permission: 'book_appointments' };
+    if (!permanent.ok) {
+      return { ok: false, error: permCheck.error !== 'no_permission' ? permCheck.error : 'permission_denied', permission: 'book_appointments' };
+    }
   }
+
   const appointmentTools = require('./appointmentTools');
-  const result = await appointmentTools.bookAppointment({ uid: patientUid, patientName, date, time, doctorId: doctorId || null });
-  if (!result.ok) return result;
+  const permRef = ref.collection('temporaryPermissions').doc(caregiverUid + '_book_appointment');
+  const linkQuery = () => db().collection('familyLinks')
+    .where('patientUid', '==', patientUid).where('caregiverUid', '==', caregiverUid).get();
+
+  const reserveInTx = viaTemp ? async (tx) => {
+    // Full in-transaction revalidation before consuming: request status, recipient,
+    // permission state, expiry and the live caregiver relationship.
+    const reqTx = await tx.get(ref);
+    if (!reqTx.exists) return { ok: false, error: 'not_found' };
+    const rd = reqTx.data();
+    if (['completed', 'cancelled'].includes(rd.status)) return { ok: false, error: 'request_closed' };
+    if (!rd.recipients?.includes(caregiverUid)) return { ok: false, error: 'forbidden' };
+    const p = await tx.get(permRef);
+    if (!p.exists) return { ok: false, error: 'no_permission' };
+    const pd = p.data();
+    if (pd.status !== 'active') return { ok: false, error: 'permission_inactive' };
+    const expMs = pd.expiresAt?.toMillis?.() ?? (pd.expiresAt instanceof Date ? pd.expiresAt.getTime() : null);
+    if (typeof expMs !== 'number' || !Number.isFinite(expMs) || Date.now() > expMs) return { ok: false, error: 'permission_expired' };
+    const links = await tx.get(linkQuery());
+    if (!links.docs.some((d) => d.data().status === 'active')) return { ok: false, error: 'no_active_link' };
+    // Single-use consumption, committed WITH the booking
+    tx.update(permRef, { status: 'used', usedAt: FieldValue.serverTimestamp() });
+    return { ok: true };
+  } : null;
+
+  const result = await appointmentTools.bookAppointment({
+    uid: patientUid, patientName, date, time, doctorId: doctorId || null, reserveInTx,
+  });
+  if (!result.ok) {
+    // Booking failed — the permission was never consumed (same-transaction guarantee),
+    // so the caregiver can simply retry. Surface the real error, never swallow it.
+    return result;
+  }
+
   const dbRef = db().collection('appointments').doc(result.appointment.id);
   await dbRef.update({
     createdBy: caregiverUid,
@@ -787,16 +858,21 @@ async function bookWithTemporaryPermission({ caregiverUid, requestId, date, time
     viaTemporaryPermission: viaTemp,
     timestamp: FieldValue.serverTimestamp(),
   });
-  // Consume the single-use temporary permission after a successful booking
   if (viaTemp) {
-    await consumeTemporaryPermission({ requestId, caregiverUid, operation: 'book_appointment', appointmentId: result.appointment.id }).catch(() => {});
-    // Post the verified booking details into the conversation thread
+    // Post the verified booking details into the conversation thread. Idempotent:
+    // the thread is checked for this booking reference first, so a client retry
+    // cannot duplicate the message (the booking itself is already duplicate-safe).
     const st = require('./speechText');
-    await sendMessage({
-      uid: caregiverUid, requestId,
-      text: `Booked: ${result.appointment.doctorName || 'doctor'}, ${st.spokenDate(result.appointment.date, 'en')} at ${result.appointment.time}. Ref ${result.appointment.reference}.`,
-      translateTo: null, language: 'en',
-    }).catch(() => {});
+    const text = `Booked: ${result.appointment.doctorName || 'doctor'}, ${st.spokenDate(result.appointment.date, 'en')} at ${result.appointment.time}. Ref ${result.appointment.reference}.`;
+    try {
+      const existing = await ref.collection('messages')
+        .where('text', '==', text).limit(1).get();
+      if (existing.empty) {
+        await sendMessage({ uid: caregiverUid, requestId, text, translateTo: null, language: 'en' });
+      }
+    } catch (e) {
+      console.error('[CareLingo FamilyBridge] booking thread message failed:', e.message);
+    }
   }
   await db().collection('notifications').add({
     recipientUid: patientUid,

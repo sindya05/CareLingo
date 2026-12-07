@@ -205,7 +205,8 @@ async function checkAppointmentAvailability({ date, time, doctorId = null }) {
     return { available: false, reason: 'clinic_closed', date: isoDate, alternatives: alts };
   }
 
-  // Booked slots for that date
+  // Booked slots for that date, per doctor (per-doctor availability model: two
+  // doctors MAY see patients at the same time — a doctor+time pair is the resource)
   const apptSnap = await db().collection('appointments')
     .where('clinicId', '==', DEMO_CLINIC_ID)
     .where('date', '==', isoDate)
@@ -237,10 +238,23 @@ async function checkAppointmentAvailability({ date, time, doctorId = null }) {
 // ---------------- Write tools (transactional) ----------------
 
 /**
- * Book an appointment. Transaction checks the slot is still free before writing,
- * preventing double-booking under concurrency. Returns the confirmation or an error.
+ * Book an appointment — per-doctor availability model (a doctor's slot is the
+ * resource; two doctors may see patients at the same time).
+ *
+ * One transaction enforces ALL integrity rules atomically, so protection works
+ * across multiple backend instances (Firestore transactions are cross-instance):
+ *   1. the requested doctor exists, is active and works that weekday;
+ *   2. the doctor has no confirmed appointment at that date+time (no double-booking);
+ *   3. the patient has no confirmed appointment overlapping that date+time (no
+ *      patient-level duplicates);
+ *  4. optional caller-supplied reservation hook (used by Family Bridge to consume a
+ *      single-use temporary permission in the SAME transaction — booking failure
+ *      leaves the permission untouched; booking success makes reuse impossible).
+ *
+ * Pre-checks (availability, duplicates) run BEFORE the transaction for friendly
+ * early errors with alternatives; the transaction is the authority.
  */
-async function bookAppointment({ uid, patientName, date, time, doctorId, notes = null }) {
+async function bookAppointment({ uid, patientName, date, time, doctorId, notes = null, reserveInTx = null }) {
   const parsedDate = parseDateToISO(date);
   const isoDate = parsedDate?.iso || null;
   if (parsedDate && parsedDate.yearInvented) return { ok: false, error: 'year_unclear', statedYear: parsedDate.statedYear };
@@ -248,40 +262,42 @@ async function bookAppointment({ uid, patientName, date, time, doctorId, notes =
   if (!isoDate || !hhmm) return { ok: false, error: 'invalid_date_time' };
   if (isoDate < iso(new Date())) return { ok: false, error: 'past_date' };
 
-  const availability = await checkAppointmentAvailability({ date: isoDate, time: hhmm, doctorId });
+  const availability = await checkAppointmentAvailability({ date: isoDate, time: hhmm, doctorId: doctorId || null });
   if (availability.error) return { ok: false, error: availability.error };
   if (!availability.available) return { ok: false, error: 'slot_taken', alternatives: availability.slotTimes };
 
-  const doctor = availability.doctors[0] || (await getAvailableDoctors()).find((d) => d.id === doctorId);
+  // A specific doctor must be resolvable; without one, pick the first working doctor
+  const doctor = (doctorId ? availability.doctors.find((d) => d.id === doctorId) : availability.doctors[0])
+    || null;
+  if (doctorId && !doctor) return { ok: false, error: 'doctor_unavailable' };
   const ref = db().collection('appointments').doc();
 
-  // Duplicate prevention: one confirmed appointment per patient per date+time
-  const dup = await db().collection('appointments')
-    .where('patientUid', '==', uid)
-    .where('date', '==', isoDate)
-    .where('time', '==', hhmm)
-    .where('status', '==', 'confirmed')
-    .get();
-  if (!dup.empty) return { ok: false, error: 'duplicate_appointment' };
-
-  // The transaction re-checks the slot and THROWS 'slot_taken' on contention — catch it
-  // here so callers get { ok:false, error } instead of a 500 (Phase 5 hardening gap).
   try {
-    await db().runTransaction(async (tx) => {
-      // Re-check the slot inside the transaction
-      const slotQuery = await tx.get(db().collection('appointments')
+    const result = await db().runTransaction(async (tx) => {
+      // (1)+(2) per-doctor double-booking check — authoritative, in-transaction
+      const doctorSlotQuery = await tx.get(db().collection('appointments')
         .where('clinicId', '==', DEMO_CLINIC_ID)
+        .where('doctorId', '==', doctor.id)
         .where('date', '==', isoDate)
         .where('time', '==', hhmm)
         .where('status', '==', 'confirmed'));
-      if (!slotQuery.empty) throw new Error('slot_taken');
-      tx.set(ref, {
+      if (!doctorSlotQuery.empty) throw new Error('slot_taken');
+
+      // (3) patient-level overlap check — authoritative, in-transaction
+      const dupQuery = await tx.get(db().collection('appointments')
+        .where('patientUid', '==', uid)
+        .where('date', '==', isoDate)
+        .where('time', '==', hhmm)
+        .where('status', '==', 'confirmed'));
+      if (!dupQuery.empty) throw new Error('duplicate_appointment');
+
+      const payload = {
         patientUid: uid,
         patientName: patientName || null,
         clinicId: DEMO_CLINIC_ID,
-        doctorId: doctor ? doctor.id : doctorId,
-        doctorName: doctor ? doctor.name : null,
-        department: doctor ? doctor.department : null,
+        doctorId: doctor.id,
+        doctorName: doctor.name,
+        department: doctor.department,
         date: isoDate,
         time: hhmm,
         originalDate: isoDate,
@@ -292,16 +308,41 @@ async function bookAppointment({ uid, patientName, date, time, doctorId, notes =
         history: [],
         createdAt: FieldValue.serverTimestamp(),
         updatedAt: FieldValue.serverTimestamp(),
-      });
+      };
+      if (notes) payload.notes = String(notes).slice(0, 300);
+      tx.set(ref, payload);
+
+      // (4) caller-reserved side state committed atomically with the booking
+      let reserveResult = null;
+      if (reserveInTx) {
+        reserveResult = await reserveInTx(tx, ref.id);
+        if (reserveResult && reserveResult.ok === false) throw new ReserveError(reserveResult);
+      }
+      return { reserveResult };
     });
+    const saved = (await ref.get()).data();
+    return { ok: true, appointment: { id: ref.id, ...saved }, reserveResult: result.reserveResult };
   } catch (err) {
-    if (err.message === 'slot_taken') return { ok: false, error: 'slot_taken' };
+    if (err instanceof ReserveError) return { ok: false, ...err.info };
+    if (err.message === 'slot_taken') return { ok: false, error: 'slot_taken', alternatives: await slotAlternatives(isoDate, hhmm) };
+    if (err.message === 'duplicate_appointment') return { ok: false, error: 'duplicate_appointment' };
     throw err; // genuine infrastructure errors still propagate
   }
-
-  const saved = (await ref.get()).data();
-  return { ok: true, appointment: { id: ref.id, ...saved } };
 }
+
+/** Typed carrier so a reservation failure inside a transaction keeps its error code. */
+class ReserveError extends Error {
+  constructor(info) { super('reserve_failed'); this.info = info || { ok: false, error: 'reservation_failed' }; }
+}
+
+/** Friendly alternatives when a transaction-level slot race is lost. */
+async function slotAlternatives(isoDate, afterTime) {
+  try {
+    const av = await checkAppointmentAvailability({ date: isoDate });
+    return (av.slotTimes || []).filter((t) => !afterTime || t > afterTime).slice(0, 3);
+  } catch { return []; }
+}
+
 
 function makeReference() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -390,34 +431,60 @@ async function rescheduleAppointment({ uid, appointmentId, date, time }) {
   if (parsedDate && parsedDate.yearInvented) return { ok: false, error: 'year_unclear', statedYear: parsedDate.statedYear };
   const hhmm = parseTimeToHHmm(time);
   if (!isoDate || !hhmm) return { ok: false, error: 'invalid_date_time' };
+  if (isoDate < iso(new Date())) return { ok: false, error: 'past_date' };
   const ref = db().collection('appointments').doc(appointmentId);
-  const current = (await ref.get()).data();
+
+  // Friendly early availability check (does NOT authorise anything)
+  let current = (await ref.get()).data();
   if (!current || current.patientUid !== uid) return { ok: false, error: 'forbidden' };
   if (current.status !== 'confirmed') return { ok: false, error: 'not_confirmable' };
-
   const availability = await checkAppointmentAvailability({ date: isoDate, time: hhmm, doctorId: current.doctorId });
   if (availability.error) return { ok: false, error: availability.error };
   if (!availability.available) return { ok: false, error: 'slot_taken', alternatives: availability.slotTimes };
 
-  await db().runTransaction(async (tx) => {
-    const slotQuery = await tx.get(db().collection('appointments')
-      .where('clinicId', '==', DEMO_CLINIC_ID)
-      .where('date', '==', isoDate)
-      .where('time', '==', hhmm)
-      .where('status', '==', 'confirmed'));
-    const clash = slotQuery.docs.some((d) => d.id !== appointmentId);
-    if (clash) throw new Error('slot_taken');
-    // Preserve lifecycle history: originalDate survives further reschedules
-    tx.update(ref, {
-      date: isoDate, time: hhmm,
-      previousDate: current.date, previousTime: current.time,
-      originalDate: current.originalDate || current.date,
-      originalTime: current.originalTime || current.time,
-      status: 'confirmed', rescheduled: true,
-      history: [...(current.history || []), { date: current.date, time: current.time, changedAt: new Date().toISOString() }],
-      updatedAt: FieldValue.serverTimestamp(),
+  // The transaction is the authority: ownership + status + slot are ALL revalidated
+  // inside it, so a concurrent cancellation can never be resurrected and a slot
+  // taken between the pre-check and commit is rejected atomically.
+  try {
+    await db().runTransaction(async (tx) => {
+      const txDoc = await tx.get(ref);
+      if (!txDoc.exists) throw new Error('not_found');
+      const data = txDoc.data();
+      if (data.patientUid !== uid) throw new Error('forbidden');
+      if (data.status !== 'confirmed') throw new Error('not_confirmable'); // no resurrection
+      // Same doctor keeps their schedule; per-doctor clash re-check in-tx
+      const doctorSlotQuery = await tx.get(db().collection('appointments')
+        .where('clinicId', '==', DEMO_CLINIC_ID)
+        .where('doctorId', '==', data.doctorId)
+        .where('date', '==', isoDate)
+        .where('time', '==', hhmm)
+        .where('status', '==', 'confirmed'));
+      if (doctorSlotQuery.docs.some((d) => d.id !== appointmentId)) throw new Error('slot_taken');
+      // Patient-level overlap re-check in-tx (excluding this appointment)
+      const dupQuery = await tx.get(db().collection('appointments')
+        .where('patientUid', '==', uid)
+        .where('date', '==', isoDate)
+        .where('time', '==', hhmm)
+        .where('status', '==', 'confirmed'));
+      if (dupQuery.docs.some((d) => d.id !== appointmentId)) throw new Error('duplicate_appointment');
+      // Preserve lifecycle history: originalDate survives further reschedules
+      tx.update(ref, {
+        date: isoDate, time: hhmm,
+        previousDate: data.date, previousTime: data.time,
+        originalDate: data.originalDate || data.date,
+        originalTime: data.originalTime || data.time,
+        status: 'confirmed', rescheduled: true,
+        history: [...(data.history || []), { date: data.date, time: data.time, changedAt: new Date().toISOString() }],
+        updatedAt: FieldValue.serverTimestamp(),
+      });
     });
-  });
+  } catch (err) {
+    if (err.message === 'slot_taken') return { ok: false, error: 'slot_taken', alternatives: await slotAlternatives(isoDate, hhmm) };
+    if (['not_found', 'forbidden', 'not_confirmable', 'duplicate_appointment', 'past_date'].includes(err.message)) {
+      return { ok: false, error: err.message };
+    }
+    throw err;
+  }
   const saved = (await ref.get()).data();
   return { ok: true, appointment: { id: ref.id, ...saved } };
 }
