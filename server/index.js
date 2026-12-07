@@ -11,6 +11,7 @@ const speechRoutes = require('./routes/speech');
 const scannerRoutes = require('./routes/scanner');
 const familyBridgeRoutes = require('./routes/familyBridge');
 const clinicAssistanceRoutes = require('./routes/clinicAssistance');
+const adminRoutes = require('./routes/admin');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -85,6 +86,7 @@ app.use('/api/family', familyBridgeRoutes);
 
 // Clinic Human Assistance endpoints (live staff chat, callbacks, availability)
 app.use('/api/clinic-assistance', clinicAssistanceRoutes);
+app.use('/api/admin', adminRoutes);
 
 // Example of a generic protected endpoint for later phases
 app.get('/api/protected/ping', verifyAuth(false), (req, res) => {

@@ -1,66 +1,79 @@
-const WEEK = [
-  { day: 'Mon', appointments: 22 },
-  { day: 'Tue', appointments: 31 },
-  { day: 'Wed', appointments: 27 },
-  { day: 'Thu', appointments: 38 },
-  { day: 'Fri', appointments: 34 },
-  { day: 'Sat', appointments: 18 },
-  { day: 'Sun', appointments: 9 },
-];
+import { useEffect, useState } from 'react';
+import { getAdminStats, adminCallNext, adminSkipAbsent } from '../../services/adminClient';
 
 export default function AdminDashboard() {
-  const max = Math.max(...WEEK.map((w) => w.appointments));
+  const [stats, setStats] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState(null); // {ok, text}
+
+  const load = async () => {
+    try { setStats(await getAdminStats()); } catch (e) { setError(e.message); }
+    setLoading(false);
+  };
+  useEffect(() => { load(); }, []);
+
+  const flash = (ok, text) => { setNotice({ ok, text }); setTimeout(() => setNotice(null), 5000); };
+
+  const callNext = async () => {
+    setError(''); setNotice(null);
+    try { const r = await adminCallNext(); flash(true, `Now serving #${r.number}.`); await load(); }
+    catch (e) { flash(false, e.code === 'queue_not_open' ? 'The queue has not opened today.' : e.message); }
+  };
+  const skipAbsent = async () => {
+    setError(''); setNotice(null);
+    try { const r = await adminSkipAbsent(); flash(true, `Skipped #${r.number} (marked absent).`); await load(); }
+    catch (e) { flash(false, e.code === 'queue_not_open' ? 'The queue has not opened today.' : e.message); }
+  };
+
+  const today = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+
   return (
     <div>
       <div className="admin-header">
         <h1 style={{ margin: 0 }}>Dashboard</h1>
-        <span className="badge">Tuesday, 2 December 2026 · Demo data</span>
+        <span className="badge">{today} · live data</span>
       </div>
 
-      <div className="grid grid-4" style={{ marginBottom: '1.6rem' }}>
-        <div className="stat"><div className="num">34</div><div className="label">Appointments today</div></div>
-        <div className="stat blue"><div className="num">18</div><div className="label">Patients in queue</div></div>
-        <div className="stat"><div className="num">7</div><div className="label">Doctors on duty</div></div>
-        <div className="stat blue"><div className="num">96%</div><div className="label">Attendance rate</div></div>
-      </div>
-
-      <div className="grid grid-2" style={{ alignItems: 'start' }}>
-        <div className="card">
-          <h3>Appointments this week</h3>
-          <div className="bar-chart" style={{ paddingBottom: 26 }}>
-            {WEEK.map((w) => (
-              <div key={w.day} className="bar" style={{ height: `${(w.appointments / max) * 100}%` }}>
-                <span className="val">{w.appointments}</span>
-                <span className="day">{w.day}</span>
-              </div>
-            ))}
-          </div>
+      {error && <div className="notice" style={{ borderColor: '#fecaca', background: '#fef2f2', color: '#b91c1c' }}>⚠️ {error}</div>}
+      {notice && (
+        <div className="notice" style={{ borderColor: notice.ok ? '#86efac' : '#fde68a', background: notice.ok ? '#f0fdf4' : '#fffbeb', color: notice.ok ? '#166534' : '#92400e' }}>
+          {notice.ok ? '✅ ' : '⚠️ '}{notice.text}
         </div>
+      )}
 
-        <div className="card">
-          <h3>Live queue (demo)</h3>
-          <div style={{ borderRadius: '0.8rem', overflow: 'hidden', border: '1px solid var(--line)' }}>
-            {[
-              { n: 8, name: 'Aunty Mei Ling', now: true },
-              { n: 9, name: 'Walk-in #41', now: false },
-              { n: 10, name: 'Uncle Rama', now: false },
-              { n: 11, name: 'Walk-in #42', now: false },
-            ].map((q) => (
-              <div key={q.n} className={`queue-row ${q.now ? 'now' : ''}`}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.9rem' }}>
-                  <span className="num">#{q.n}</span>
-                  <span style={{ fontWeight: 600 }}>{q.name}</span>
-                </div>
-                {q.now ? <span className="badge badge-ok">Serving</span> : <span className="badge">Waiting</span>}
-              </div>
-            ))}
+      {loading ? (
+        <div className="card empty-state">⏳ Loading live statistics…</div>
+      ) : stats ? (
+        <>
+          <div className="grid grid-4" style={{ marginBottom: '1.6rem' }}>
+            <div className="stat"><div className="num">{stats.appointmentsToday}</div><div className="label">Appointments today</div></div>
+            <div className="stat blue"><div className="num">{stats.activeQueueEntries}</div><div className="label">Patients in queue</div></div>
+            <div className="stat"><div className="num">{stats.doctorsAvailable}</div><div className="label">Doctors active</div></div>
+            <div className="stat blue"><div className="num">{stats.pendingHumanAssistance}</div><div className="label">Human Assistance open</div></div>
           </div>
-          <div className="grid grid-2" style={{ marginTop: '1rem' }}>
-            <button className="btn btn-primary" onClick={() => alert('Demo: "call next" will drive the real queue in Phase 5.')}>📢 Call next patient</button>
-            <button className="btn btn-secondary" onClick={() => alert('Demo: skip absent patient is a Phase 5 queue action.')}>⏭️ Skip absent</button>
+          <div className="grid grid-4" style={{ marginBottom: '1.6rem' }}>
+            <div className="stat"><div className="num">{stats.patients}</div><div className="label">Registered patients</div></div>
+            <div className="stat blue"><div className="num">{stats.caregivers}</div><div className="label">Registered caregivers</div></div>
+            <div className="stat"><div className="num">{stats.pendingCallbacks}</div><div className="label">Pending callbacks</div></div>
+            <div className="stat blue"><div className="num">{stats.currentServing == null ? '—' : '#' + stats.currentServing}</div><div className="label">Now serving</div></div>
           </div>
-        </div>
-      </div>
+
+          <div className="card">
+            <h3>Queue control — live ({stats.activeQueueEntries} waiting{stats.currentServing != null ? `, serving #${stats.currentServing}` : ''})</h3>
+            <p style={{ color: 'var(--muted)', fontSize: '0.92rem' }}>
+              Calling next advances the queue and marks the number served. Patients see the updated
+              number on their queue page and receive queue notifications. Skipping marks the number absent.
+            </p>
+            <div className="grid grid-2">
+              <button className="btn btn-primary" onClick={callNext}>📢 Call next patient</button>
+              <button className="btn btn-secondary" onClick={skipAbsent}>⏭️ Skip absent</button>
+            </div>
+          </div>
+        </>
+      ) : (
+        <div className="card empty-state">Statistics unavailable — check the API connection.</div>
+      )}
     </div>
   );
 }

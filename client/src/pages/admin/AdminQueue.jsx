@@ -1,74 +1,91 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { db, firebaseReady } from '../../firebase/config';
+import { doc, onSnapshot } from 'firebase/firestore';
+import { adminCallNext, adminSkipAbsent } from '../../services/adminClient';
 
-const INITIAL = [
-  { n: 8, name: 'Aunty Mei Ling', status: 'serving' },
-  { n: 9, name: 'Walk-in #41', status: 'waiting' },
-  { n: 10, name: 'Uncle Rama', status: 'waiting' },
-  { n: 11, name: 'Walk-in #42', status: 'waiting' },
-  { n: 12, name: 'Mrs. Devi Krishnan', status: 'waiting' },
-];
-
+/** Live queue management — reads the real Firestore queue doc and advances it via the backend. */
 export default function AdminQueue() {
-  const [queue, setQueue] = useState(INITIAL);
-  const [done, setDone] = useState([]);
+  const [queue, setQueue] = useState(null);
+  const [loading, setLoading] = useState(firebaseReady);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState(null); // {ok, text}
+  const [busy, setBusy] = useState(false);
 
-  const servingN = queue.find((q) => q.status === 'serving')?.n;
-  const nextWaiting = queue.find((q) => q.status === 'waiting');
+  useEffect(() => {
+    if (!firebaseReady) { setLoading(false); return; }
+    const today = new Date().toISOString().slice(0, 10);
+    const unsub = onSnapshot(doc(db, 'queues', `demo-clinic-kl_${today}`), (s) => {
+      setQueue(s.exists() ? s.data() : null);
+      setLoading(false);
+    }, (e) => { setError(e.message); setLoading(false); });
+    return unsub;
+  }, []);
 
-  const callNext = () => {
-    if (!nextWaiting) return;
-    setQueue((prev) =>
-      prev.map((q) =>
-        q.status === 'serving' ? { ...q, status: 'done' } : q.n === nextWaiting.n ? { ...q, status: 'serving' } : q
-      )
-    );
-    setDone((d) => [servingN, ...d].filter(Boolean));
+  const flash = (ok, text) => { setNotice({ ok, text }); setTimeout(() => setNotice(null), 5000); };
+
+  const callNext = async () => {
+    setBusy(true);
+    try { const r = await adminCallNext(); flash(true, `Now serving #${r.number}.`); }
+    catch (e) { flash(false, e.code === 'queue_not_open' ? 'The queue has not opened today.' : e.message); }
+    setBusy(false);
+  };
+  const skipAbsent = async () => {
+    setBusy(true);
+    try { const r = await adminSkipAbsent(); flash(true, `Skipped #${r.number} (marked absent).`); }
+    catch (e) { flash(false, e.code === 'queue_not_open' ? 'The queue has not opened today.' : e.message); }
+    setBusy(false);
   };
 
-  const skipAbsent = () => {
-    if (!nextWaiting) return;
-    setQueue((prev) =>
-      prev.map((q) => (q.n === nextWaiting.n ? { ...q, status: 'skipped' } : q))
-    );
-  };
-
-  const complete = () => {
-    setQueue((prev) => prev.map((q) => (q.status === 'serving' ? { ...q, status: 'done' } : q)));
-    setDone((d) => [servingN, ...d].filter(Boolean));
-  };
+  const entries = (queue?.entries || []).slice().sort((a, b) => a.number - b.number);
+  const waiting = entries.filter((e) => !e.served && !e.cancelled && !e.missed);
+  const serving = queue?.currentServing ?? null;
 
   return (
     <div>
       <div className="admin-header">
         <h1 style={{ margin: 0 }}>Queue Management</h1>
-        <span className="badge badge-ok">Now serving #{servingN ?? '—'}</span>
+        <span className="badge badge-ok">Now serving #{serving ?? '—'} · live</span>
       </div>
+
+      {error && <div className="notice" style={{ borderColor: '#fecaca', background: '#fef2f2', color: '#b91c1c' }}>⚠️ {error}</div>}
+      {notice && (
+        <div className="notice" style={{ borderColor: notice.ok ? '#86efac' : '#fde68a', background: notice.ok ? '#f0fdf4' : '#fffbeb', color: notice.ok ? '#166534' : '#92400e' }}>
+          {notice.ok ? '✅ ' : '⚠️ '}{notice.text}
+        </div>
+      )}
 
       <div className="card" style={{ marginBottom: '1.2rem' }}>
-        <div className="grid grid-3">
-          <button className="btn btn-primary" onClick={callNext} disabled={!nextWaiting}>📢 Call next patient</button>
-          <button className="btn btn-secondary" onClick={skipAbsent} disabled={!nextWaiting}>⏭️ Skip absent patient</button>
-          <button className="btn btn-secondary" onClick={complete} disabled={!servingN}>✅ Mark appointment completed</button>
+        <div className="grid grid-2">
+          <button className="btn btn-primary" onClick={callNext} disabled={busy}>📢 Call next patient</button>
+          <button className="btn btn-secondary" onClick={skipAbsent} disabled={busy}>⏭️ Skip absent patient</button>
         </div>
+        <p style={{ color: 'var(--muted)', fontSize: '0.9rem', marginTop: 10 }}>
+          Advancing the queue updates the live Firestore document — patients and authorised family
+          members see the new serving number immediately on their queue page, and queue notifications
+          are evaluated for approaching/called/missed events.
+        </p>
       </div>
 
-      <div className="table-wrap">
-        {queue.map((q) => (
-          <div key={q.n} className={`queue-row ${q.status === 'serving' ? 'now' : ''}`}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-              <span className="num">#{q.n}</span>
-              <span style={{ fontWeight: 600 }}>{q.name}</span>
+      {loading ? (
+        <div className="card empty-state">⏳ Loading queue…</div>
+      ) : !queue ? (
+        <div className="card empty-state">The queue has not opened today. Patients check in via the AI receptionist.</div>
+      ) : (
+        <div className="table-wrap">
+          {entries.map((e) => (
+            <div key={e.number} className={`queue-row ${e.number === serving && !e.served ? 'now' : ''}`}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+                <span className="num">#{e.number}</span>
+                <span style={{ fontWeight: 600 }}>{e.patientName || e.name || 'Patient'}</span>
+              </div>
+              <span className={`badge ${e.number === serving && !e.served ? 'badge-ok' : e.missed ? 'badge-warn' : e.served ? '' : ''}`}>
+                {e.served ? 'Served' : e.missed ? 'Absent' : e.cancelled ? 'Cancelled' : e.number === serving ? 'Serving' : 'Waiting'}
+              </span>
             </div>
-            <span className={`badge ${q.status === 'serving' ? 'badge-ok' : q.status === 'skipped' ? 'badge-warn' : ''}`}>
-              {q.status === 'serving' ? 'Serving' : q.status === 'waiting' ? 'Waiting' : q.status === 'skipped' ? 'Skipped' : 'Done'}
-            </span>
-          </div>
-        ))}
-      </div>
-      <p style={{ color: 'var(--muted)', marginTop: '0.8rem', fontSize: '0.95rem' }}>
-        ℹ️ Demo queue — changes are local to this page. Real-time sync with patient/family portals
-        arrives in Phase 5. Recently completed: {done.length ? '#' + done.join(', #') : '—'}
-      </p>
+          ))}
+          {entries.length === 0 && <div className="card empty-state">No one has checked in yet today.</div>}
+        </div>
+      )}
     </div>
   );
 }
