@@ -1,5 +1,7 @@
 import { useMemo, useState } from 'react';
 import DemoBanner from '../../components/DemoBanner';
+import { useApp } from '../../context/AppContext';
+import { useCareLingoTts } from '../../hooks/useCareLingoVoice';
 
 /* Demonstration hospital floor plan (Level 1) — clearly labelled demo.
    Coordinates are on a 600x360 canvas. */
@@ -67,8 +69,26 @@ export default function NavigatorPage() {
   const [start, setStart] = useState('entrance');
   const [dest, setDest] = useState('');
   const [lang, setLang] = useState('en');
+  const { language } = useApp();
+  const tts = useCareLingoTts({ language: language || 'en' });
 
   const route = useMemo(() => (dest ? findRoute(start, dest) : null), [start, dest]);
+
+  /** Speak the step-by-step directions aloud (browser/ILMU TTS). */
+  const speakDirections = () => {
+    if (!route || route.length < 2) return;
+    const lines = route.map((id, i) => {
+      const isLast = i === route.length - 1;
+      return {
+        en: `${isLast ? 'Arrive at' : 'To'} ${roomById(id).name}`,
+        ms: `${isLast ? 'Tiba di' : 'Ke'} ${roomById(id).name}`,
+        ta: `${isLast ? 'வந்தடையுங்கள்' : 'செல்லவும்'} ${roomById(id).name}`,
+        zh: `${isLast ? '到达' : '前往'}${roomById(id).name}`,
+      }[lang];
+    });
+    tts.stop();
+    tts.speak(lines.join('. '));
+  };
 
   const choose = (id) => {
     if (!dest) setDest(id);
@@ -147,7 +167,6 @@ export default function NavigatorPage() {
               </select>
             </div>
             <div style={{ display: 'flex', gap: '0.7rem', flexWrap: 'wrap' }}>
-              <button className="btn btn-primary" onClick={() => alert('Demo: voice destination selection arrives with speech recognition (Phase 4).')}>🎙️ Speak destination</button>
               <button className="btn btn-ghost" onClick={reset}>↺ Reset</button>
             </div>
           </div>
@@ -183,7 +202,7 @@ export default function NavigatorPage() {
                   </div>
                 );
               })}
-              <button className="btn btn-secondary" onClick={() => alert('Demo: spoken navigation with repeat/slow-down arrives in Phase 4.')}>🔁 Repeat instructions (voice)</button>
+              <button className="btn btn-secondary" onClick={speakDirections}>🔁 Repeat instructions (voice)</button>
               <button className="btn btn-danger" onClick={() => { window.location.hash = '#/app/help'; }}>🙋 I am lost — get human help</button>
             </div>
           )}

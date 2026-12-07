@@ -94,8 +94,8 @@ export default function ProfilePage() {
           <button className="btn btn-secondary" onClick={logout}>{t('common.logOut')}</button>
         </div>
         <div className="list-item" style={{ boxShadow: 'none', padding: '0.6rem 0' }}>
-          <div className="body"><div className="title">Delete my data</div><div className="sub">Remove all personal data (Phase 9 security feature).</div></div>
-          <button className="btn btn-danger" onClick={() => alert('Demo: data deletion will be implemented with the full security pass (Phase 9).')}>Delete</button>
+          <div className="body"><div className="title">Delete my data</div><div className="sub">Not available yet — data deletion arrives with the full security pass (Phase 9). Nothing is deleted by this button.</div></div>
+          <button className="btn btn-danger" disabled title="Coming in Phase 9">Delete</button>
         </div>
       </div>
 
