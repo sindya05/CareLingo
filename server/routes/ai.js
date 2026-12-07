@@ -98,6 +98,15 @@ function bookingVerbMatch(message) {
   return /\bbook\b.*appointment|\bnew appointment\b|book|tempah|முன்பதிவு|预约|செய்யவும்|appointment/i.test(message || '');
 }
 
+/** Chinese year words ("二〇二六") → "2026". Returns null when not parseable. */
+function convertCjkYear(raw) {
+  const digits = { '〇': '0', '零': '0', '一': '1', '二': '2', '三': '3', '四': '4', '五': '5', '六': '6', '七': '7', '八': '8', '九': '9' };
+  const s = String(raw);
+  const m = s.match(/[〇零一二三四五六七八九]{4}/);
+  if (!m) return /^\d{4}$/.test(s) ? s : null;
+  return m[0].split('').map((c) => digits[c] || '').join('');
+}
+
 /** Normalise multilingual month/date words to an English form parseDateToISO accepts. */
 function normaliseMultilingualDate(raw) {
   const MONTH_MAP = {
@@ -204,7 +213,33 @@ function normaliseMultilingualDate(raw) {
     if (pending?.type === 'booking' && !confirm) {
       const p = pendingStore.peekPendingFull(uid);
       const statedTime = entities?.time ? require('../services/appointmentTools').parseTimeToHHmm(entities.time) : null;
-      if (p?.payload?.date && statedTime) {
+      // Bare-year correction: patient replies with just a year to an existing proposal —
+      // replace the proposed year, keep the month/day/time, and re-propose.
+      const yearOnly = message.trim().match(/^(20\d{2})\b/);
+      if (yearOnly && p?.payload?.date) {
+        const rebuiltDate = p.payload.date.replace(/^\d{4}/, yearOnly[1]);
+        const toolsY = require('../services/appointmentTools');
+        const availability = await toolsY.checkAppointmentAvailability({ date: rebuiltDate, time: p.payload.time });
+        if (availability.error === 'invalid_date' || availability.error === 'past_date') {
+          actionResult = { action: 'error', code: availability.error };
+        } else {
+          const issued = pendingStore.createPending(uid, {
+            type: 'booking',
+            payload: { date: availability.date, time: availability.requestedTime, doctorId: availability.doctors?.[0]?.id || null },
+          });
+          pendingOut = { nonce: issued.nonce, expiresAt: issued.expiresAt };
+          actionResult = {
+            action: 'confirm_booking',
+            booking: {
+              clinic: 'CareLingo Demo Clinic (KL)', date: availability.date, time: availability.requestedTime,
+              available: availability.available === true, alternatives: availability.slotTimes || [],
+              doctors: availability.doctors || [], timeNotOffered: Boolean(availability.timeNotOffered),
+            },
+            pendingNonce: issued.nonce, expiresAt: issued.expiresAt,
+          };
+          skipDispatch = true;
+        }
+      } else if (p?.payload?.date && statedTime) {
         // Fresh proposal bound to the stated exact slot — patient must still confirm it.
         const availability = await require('../services/appointmentTools').checkAppointmentAvailability({ date: p.payload.date, time: statedTime });
         if (availability.error === 'invalid_date' || availability.error === 'past_date') {
@@ -233,8 +268,12 @@ function normaliseMultilingualDate(raw) {
       // A fresh booking never inherits dates from a reschedule task — that produced
       // "did you mean 2026?" for brand-new booking requests.
       const inheritsDates = !(intent === 'book_appointment' && taskCtx.task === 'reschedule');
-      if (inheritsDates && !entities.date && taskCtx.requestedDate) entities.date = taskCtx.requestedDate;
-      if (inheritsDates && !entities.time && !entities.timePreference && taskCtx.requestedTime) entities.time = taskCtx.requestedTime;
+      // While a year-clarification is pending, the stored requestedDate is the INVALID
+      // date the patient was asked about — never re-inject it here; the clarification
+      // resolution block below interprets the answer and writes a corrected date.
+      const clarifying = Boolean(taskCtx.yearClarification);
+      if (inheritsDates && !clarifying && !entities.date && taskCtx.requestedDate) entities.date = taskCtx.requestedDate;
+      if (inheritsDates && !clarifying && !entities.time && !entities.timePreference && taskCtx.requestedTime) entities.time = taskCtx.requestedTime;
       if (taskCtx.task === 'reschedule') {
         // continuing a reschedule — the target appointment is already known
         if (taskCtx.appointmentId && !entities.appointmentId) entities.appointmentId = taskCtx.appointmentId;
@@ -284,27 +323,111 @@ function normaliseMultilingualDate(raw) {
       entities.time = null;
     }
 
+    // ---- Pending year-clarification resolution ----
+    // The previous turn asked "did you mean <year>?" about a specific date. Interpret the
+    // patient's short answer against that question: affirmation accepts the proposed year,
+    // a bare year number replaces it, "no" re-asks. The rebuilt date is validated here —
+    // past dates are explained clearly, and the clarification state is cleared so the
+    // question can never repeat. The stale invalid date in requestedDate is overwritten.
+    const AFFIRMATIVE_RE = /^(yes|yeah|haa|yep|ok(ay)?|sure|correct|that's right|confirm|ya|ha|betul|是|好|对|ஆமாம்|ஆமா|சரி)\b/i;
+    const YEAR_ONLY_RE = /^(20\d{2}|\u4e8c\u3007[\u4e00-\u9fa5]{1,4}|\d{4})\b/;
+    if (taskCtx?.yearClarification) {
+      // A pending proposal from before the clarification is stale — its date was the
+      // one being questioned. Invalidate it so the rebuilt proposal gets a fresh nonce.
+      if (pending) pendingStore.consumePending(uid, clientNonce || pending.nonce);
+      console.log('[CareLingo AI] year-clarification state present:', JSON.stringify(taskCtx.yearClarification), '| message:', message.slice(0, 40));
+      const yc = taskCtx.yearClarification;
+      const AFF = AFFIRMATIVE_RE.test(message.trim());
+      const yearMatch = message.trim().match(YEAR_ONLY_RE);
+      const saysNo = /^(no|nope|nah|bukan|tidak|不|不是)\b/i.test(message.trim());
+      let rebuiltYear = null;
+      if (AFF) rebuiltYear = yc.proposedYear;
+      else if (yearMatch) rebuiltYear = /^\d{4}$/.test(yearMatch[1]) ? yearMatch[1] : convertCjkYear(yearMatch[1]);
+      else if (saysNo) {
+        // "No" without a replacement year — re-ask ONCE, differently (never the same wording)
+        await require('../services/taskContext').update(uid, {
+          yearClarification: { ...yc, reAsked: true },
+          task: 'booking', requestedDate: yc.originalRaw, requestedTime: yc.time || null,
+        }).catch(() => {});
+        return res.json({
+          reply: 'OK — what year would you like? For example, 2026 or 2027.',
+          intent, entities, missing: ['date'], needsClarification: true,
+          action: null, pendingNonce: null,
+        });
+      }
+      if (rebuiltYear) {
+        // Rebuild the date: take the original raw text, swap the (wrong or missing) year
+        const rebuiltRaw = /\b(19|20)\d{2}\b/.test(yc.originalRaw)
+          ? yc.originalRaw.replace(/\b(19|20)\d{2}\b/, rebuiltYear)
+          : yc.originalRaw + ' ' + rebuiltYear;
+        const toolsY = require('../services/appointmentTools');
+        const rebuilt = toolsY.parseDateToISO(normaliseMultilingualDate(rebuiltRaw));
+        const newTime = entities?.time || yc.time || null;
+        // Clear the clarification state FIRST — the question is answered, never repeated.
+        await require('../services/taskContext').update(uid, {
+          task: 'booking',
+          yearClarification: null,
+          requestedDate: rebuilt?.iso || null,
+          requestedTime: newTime,
+          appointmentId: null,
+        }).catch(() => {});
+        if (!rebuilt?.iso) {
+          return res.json({
+            reply: 'I couldn\'t build that date — could you give me the full date, for example "December 24 2026"?',
+            intent, entities, missing: ['date'], needsClarification: true,
+            action: null, pendingNonce: null,
+          });
+        }
+        if (rebuilt.iso < new Date().toISOString().slice(0, 10)) {
+          return res.json({
+            reply: `${require('../services/speechText').spokenDate(rebuilt.iso, language)} has already passed. Please choose a future date and I'll set it up.`,
+            intent, entities, missing: ['date'], needsClarification: true,
+            action: null, pendingNonce: null,
+          });
+        }
+        // Rebuilt date is valid and future — inject it and continue into the normal flow
+        entities.date = rebuilt.iso;
+        if (newTime && !entities.time) entities.time = newTime;
+        entities.yearClarified = true;
+      }
+    }
     // Anti-invention date guard: applies to NEW booking dates only. For reschedule/cancel/
     // check_appointments the date IDENTIFIES an existing appointment (whose original date may
     // legitimately be in the past), so the year must not be questioned there.
+    // A pending year-clarification is resolved BEFORE this guard so the patient's answer
+    // ("yes", "2026", "no, 2026") is interpreted against the PREVIOUS question — the stale
+    // invalid date is never re-injected and the question is never repeated.
     const bookingish = ['book_appointment', 'check_availability', 'get_clinics', 'get_doctors', 'smalltalk', 'unclear'].includes(result.intent);
+
     if (entities.date && bookingish) {
       const parsed = require('../services/appointmentTools').parseDateToISO(entities.date);
-      if (parsed?.yearInvented) {
-        // The clarification belongs to THIS booking — persist the booking task with the
-        // stated details so the follow-up ("2026, December 23 at 10 AM") continues the
-        // booking instead of being re-routed into an older reschedule task.
+      if (parsed?.yearInvented && !entities.yearClarified) {
+        // Persist the booking task AND the clarification state (proposed year = stated
+        // year + 1) so the next turn can interpret "yes" / a bare year as the answer.
+        // Propose a year that actually puts the stated month/day in the future
+        const toolsGuard = require('../services/appointmentTools');
+        const mDay = entities.date.match(/-(\d{2})$/);
+        const monthIdx = entities.date.match(/^(\d{4})-(\d{2})/) ? parseInt(entities.date.match(/^(\d{4})-(\d{2})/)[2], 10) - 1 : null;
+        const proposedYear = mDay && monthIdx !== null
+          ? toolsGuard.nextFutureYear(monthIdx, parseInt(mDay[1], 10))
+          : Number(parsed.statedYear) + 1;
         await require('../services/taskContext').update(uid, {
           task: 'booking',
+          yearClarification: {
+            originalRaw: entities.date,
+            statedYear: parsed.statedYear,
+            proposedYear,
+            time: entities.time || null,
+            askedAt: new Date().toISOString(),
+          },
           requestedDate: entities.date,
           requestedTime: entities.time || null,
           appointmentId: null,
         }).catch(() => {});
-        const errCard = { action: 'error', code: 'year_unclear', statedYear: parsed.statedYear };
         return res.json({
-          reply: `I want to make sure I heard the year correctly — did you mean ${suggestedYear(parsed.statedYear)}? Please tell me the full date including the year.`,
+          reply: `I want to make sure I heard the year correctly — did you mean ${proposedYear}? You can say yes, or tell me the year you want.`,
           intent: result.intent, entities, missing: ['date'], needsClarification: true,
-          action: errCard, pendingNonce: null,
+          action: null, pendingNonce: null,
         });
       }
       if (parsed?.iso) entities.date = parsed.iso;
@@ -358,7 +481,7 @@ function normaliseMultilingualDate(raw) {
                 ? 'That date has already passed — please choose a future date.'
                 : "I couldn't understand that date. Could you say it again?",
               intent, entities, missing: ['date'], needsClarification: true,
-              action: { action: 'error', code: availability.error }, pendingNonce: null,
+              action: null, pendingNonce: null, // clarification, not an action failure
             });
           }
           const issued = pendingStore.createPending(uid, {
@@ -555,11 +678,37 @@ function normaliseMultilingualDate(raw) {
           });
         }
       } else if (actionResult?.action === 'error' && actionResult.code === 'year_unclear') {
-        // Availability check flagged an invented year — ask, don't guess
+        // Availability check flagged an invented year — ask, don't guess. Store the
+        // clarification state so the patient's short answer is interpreted next turn,
+        // and return a clarification (action:null), not an error card.
+        // Propose a genuinely future year for the stated month/day
+        const toolsDisp = require('../services/appointmentTools');
+        const rawDisp = String(entities?.date || message);
+        // Derive month/day from the parsed date (works for ISO entities and text dates)
+        const parsedDisp = toolsDisp.parseDateToISO(rawDisp);
+        let proposedYear = Number(actionResult.statedYear) + 1;
+        if (parsedDisp?.iso) {
+          const mi = parseInt(parsedDisp.iso.slice(5, 7), 10) - 1;
+          const dayNum = parseInt(parsedDisp.iso.slice(8, 10), 10);
+          proposedYear = toolsDisp.nextFutureYear(mi, dayNum);
+        }
+        await require('../services/taskContext').update(uid, {
+          task: 'booking',
+          yearClarification: {
+            originalRaw: entities?.date || message,
+            statedYear: actionResult.statedYear,
+            proposedYear,
+            time: entities?.time || null,
+            askedAt: new Date().toISOString(),
+          },
+          requestedDate: entities?.date || null,
+          requestedTime: entities?.time || null,
+          appointmentId: null,
+        }).catch(() => {});
         return res.json({
-          reply: `I want to make sure I heard the year correctly — did you mean ${suggestedYear(actionResult.statedYear)}? Please tell me the full date including the year.`,
+          reply: `I want to make sure I heard the year correctly — did you mean ${proposedYear}? You can say yes, or tell me the year you want.`,
           intent: result.intent, entities, missing: ['date'], needsClarification: true,
-          action: actionResult, pendingNonce: null,
+          action: null, pendingNonce: null,
         });
       }
     }

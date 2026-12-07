@@ -60,6 +60,18 @@ function parseTimeToHHmm(raw) {
  * "the 16th of december", "2026-12-12", "tomorrow") → { iso, yearInvented }.
  * yearInvented=true when the source explicitly stated a PAST year — the caller must ask the
  * patient for clarification instead of silently changing the year. */
+
+/** Next year in which month/day (0-based month) is still in the future (KL today). */
+function nextFutureYear(monthIdx, day) {
+  const now = new Date();
+  const todayMid = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  for (const y of [now.getFullYear(), now.getFullYear() + 1]) {
+    const d = new Date(y, monthIdx, day);
+    if (d >= todayMid) return y;
+  }
+  return now.getFullYear() + 1;
+}
+
 function parseDateToISO(raw) {
   if (!raw) return null;
   let t = String(raw).trim().toLowerCase();
@@ -744,7 +756,7 @@ async function findMyScannedAppointment({ uid, date = null }) {
   return { found: false, reason: 'ambiguous', candidates: upcoming.slice(0, 4).map((a) => ({ hospital: a.hospitalName, date: a.confirmedDateIso || a.date })) };
 }
 
-module.exports = {
+module.exports = { nextFutureYear,
   getAppointmentById,
   parseTimeToHHmm, parseDateToISO,
   getAvailableClinics, getAvailableDoctors, checkAppointmentAvailability,

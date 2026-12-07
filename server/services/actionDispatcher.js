@@ -76,6 +76,11 @@ async function dispatch({ uid, patientName, intent, entities, confirm }) {
       if (availability.error === 'past_date') {
         return { action: 'error', code: 'past_date' };
       }
+      if (availability.error === 'year_unclear') {
+        // Never silently change an explicitly stated past year — surface the clarification.
+        // (Falling through here produced a proposal card with an undefined date.)
+        return { action: 'error', code: 'year_unclear', statedYear: availability.statedYear };
+      }
       // Stage 1: proposal — needs explicit patient confirmation before writing
       return {
         action: 'confirm_booking',

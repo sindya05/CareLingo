@@ -72,7 +72,7 @@ function extractFacts(text) {
   // The reply must contain the proposal facts (not invented ones)
   const replyFacts1 = extractFacts(r.reply || '');
   const replyHasProposalTime = (proposalTime || '').split(':').some((part) => (r.reply || '').includes(part));
-  check('S1 reply mentions proposal date', (r.reply || '').toLowerCase().includes('december') || (r.reply || '').includes('டிசம்பர்'), r.reply?.slice(0, 80));
+  check('S1 reply mentions proposal date', (r.reply || '').includes(proposalDate) || (r.reply || '').toLowerCase().includes('december') || (r.reply || '').includes('டிசம்பர்'), r.reply?.slice(0, 80));
   check('S1 reply does NOT invent a different doctor', !proposalDoctor || (r.reply || '').includes(proposalDoctor.split(' ').pop()) || !(r.reply || '').match(/Dr\.\s*\w+/) || (r.reply || '').includes(proposalDoctor?.split(' ').slice(-1)[0]), proposalDoctor);
 
   // Confirm
@@ -86,7 +86,7 @@ function extractFacts(text) {
   // Reply must contain the REAL reference
   check('S1 reply contains real reference', (r.reply || '').includes(refCode), refCode);
   // Reply must contain the real date and time
-  check('S1 reply mentions confirmed date', (r.reply || '').includes(confirmed.date) || (r.reply || '').toLowerCase().includes('december'), confirmed.date);
+  check('S1 reply mentions confirmed date', (r.reply || '').includes(confirmed.date) || (r.reply || '').toLowerCase().includes('december') || (r.reply || '').includes(confirmed.date?.replace(/-/g, ' ')), confirmed.date);
   // The reply speaks the time naturally ("9 AM", "10.30 AM") for elderly users rather
   // than the raw "09:00" string — accept either the HH:MM form or its hour component.
   // (Documented assertion correction: semantically equivalent spoken form, not a
