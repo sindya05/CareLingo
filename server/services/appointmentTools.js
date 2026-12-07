@@ -322,14 +322,17 @@ async function bookAppointment({ uid, patientName, date, time, doctorId, notes =
         updatedAt: FieldValue.serverTimestamp(),
       };
       if (notes) payload.notes = String(notes).slice(0, 300);
-      tx.set(ref, payload);
 
-      // (4) caller-reserved side state committed atomically with the booking
+      // Caller-reserved side state is prepared BEFORE the appointment write —
+      // Firestore transactions require all reads to precede all writes, and
+      // reserveInTx reads the request/permission docs it revalidates.
       let reserveResult = null;
       if (reserveInTx) {
         reserveResult = await reserveInTx(tx, ref.id);
         if (reserveResult && reserveResult.ok === false) throw new ReserveError(reserveResult);
       }
+
+      tx.set(ref, payload);
       return { reserveResult };
     });
     const saved = (await ref.get()).data();
