@@ -16,7 +16,13 @@ const adminRoutes = require('./routes/admin');
 const app = express();
 const PORT = process.env.PORT || 5000;
 
-app.use(cors());
+const allowedOrigins = (process.env.ALLOWED_ORIGINS || 'http://localhost:5173,http://localhost:4173').split(',');
+app.use(cors({
+  origin: (origin, cb) => {
+    if (!origin || allowedOrigins.includes(origin) || allowedOrigins.includes('*')) return cb(null, true);
+    cb(new Error('Not allowed by CORS'));
+  },
+}));
 app.use(express.json());
 
 // Health check endpoint to verify the backend is running
@@ -93,6 +99,11 @@ app.get('/api/protected/ping', verifyAuth(false), (req, res) => {
   res.json({ ok: true, uid: req.user.uid, email: req.user.email || null });
 });
 
-app.listen(PORT, () => {
-  console.log(`CareLingo API running on http://localhost:${PORT}`);
-});
+// Export the Express app for serverless hosting (Cloud Functions) and only
+// self-listen when run directly as a normal Node process.
+if (require.main === module) {
+  app.listen(PORT, () => {
+    console.log(`CareLingo API running on http://localhost:${PORT}`);
+  });
+}
+module.exports = app;

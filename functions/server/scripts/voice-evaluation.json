@@ -1,0 +1,130 @@
+{
+  "en": [
+    {
+      "voice": "voice_1",
+      "ok": true,
+      "bytes": 124845,
+      "file": "C:\\Users\\user\\OneDrive\\Desktop\\MedSpeak\\server\\scripts\\voice-samples\\en-voice_1.mp3"
+    },
+    {
+      "voice": "voice_2",
+      "ok": true,
+      "bytes": 127917,
+      "file": "C:\\Users\\user\\OneDrive\\Desktop\\MedSpeak\\server\\scripts\\voice-samples\\en-voice_2.mp3"
+    },
+    {
+      "voice": "voice_3",
+      "ok": true,
+      "bytes": 150189,
+      "file": "C:\\Users\\user\\OneDrive\\Desktop\\MedSpeak\\server\\scripts\\voice-samples\\en-voice_3.mp3"
+    },
+    {
+      "voice": "voice_4",
+      "ok": true,
+      "bytes": 122541,
+      "file": "C:\\Users\\user\\OneDrive\\Desktop\\MedSpeak\\server\\scripts\\voice-samples\\en-voice_4.mp3"
+    },
+    {
+      "voice": "voice_5",
+      "ok": true,
+      "bytes": 125229,
+      "file": "C:\\Users\\user\\OneDrive\\Desktop\\MedSpeak\\server\\scripts\\voice-samples\\en-voice_5.mp3"
+    }
+  ],
+  "ms": [
+    {
+      "voice": "voice_1",
+      "ok": true,
+      "bytes": 125229,
+      "file": "C:\\Users\\user\\OneDrive\\Desktop\\MedSpeak\\server\\scripts\\voice-samples\\ms-voice_1.mp3"
+    },
+    {
+      "voice": "voice_2",
+      "ok": true,
+      "bytes": 134061,
+      "file": "C:\\Users\\user\\OneDrive\\Desktop\\MedSpeak\\server\\scripts\\voice-samples\\ms-voice_2.mp3"
+    },
+    {
+      "voice": "voice_3",
+      "ok": true,
+      "bytes": 154029,
+      "file": "C:\\Users\\user\\OneDrive\\Desktop\\MedSpeak\\server\\scripts\\voice-samples\\ms-voice_3.mp3"
+    },
+    {
+      "voice": "voice_4",
+      "ok": true,
+      "bytes": 136365,
+      "file": "C:\\Users\\user\\OneDrive\\Desktop\\MedSpeak\\server\\scripts\\voice-samples\\ms-voice_4.mp3"
+    },
+    {
+      "voice": "voice_5",
+      "ok": true,
+      "bytes": 134829,
+      "file": "C:\\Users\\user\\OneDrive\\Desktop\\MedSpeak\\server\\scripts\\voice-samples\\ms-voice_5.mp3"
+    }
+  ],
+  "ta": [
+    {
+      "voice": "voice_1",
+      "ok": true,
+      "bytes": 251565,
+      "file": "C:\\Users\\user\\OneDrive\\Desktop\\MedSpeak\\server\\scripts\\voice-samples\\ta-voice_1.mp3"
+    },
+    {
+      "voice": "voice_2",
+      "ok": true,
+      "bytes": 172461,
+      "file": "C:\\Users\\user\\OneDrive\\Desktop\\MedSpeak\\server\\scripts\\voice-samples\\ta-voice_2.mp3"
+    },
+    {
+      "voice": "voice_3",
+      "ok": true,
+      "bytes": 183981,
+      "file": "C:\\Users\\user\\OneDrive\\Desktop\\MedSpeak\\server\\scripts\\voice-samples\\ta-voice_3.mp3"
+    },
+    {
+      "voice": "voice_4",
+      "ok": true,
+      "bytes": 166317,
+      "file": "C:\\Users\\user\\OneDrive\\Desktop\\MedSpeak\\server\\scripts\\voice-samples\\ta-voice_4.mp3"
+    },
+    {
+      "voice": "voice_5",
+      "ok": true,
+      "bytes": 165933,
+      "file": "C:\\Users\\user\\OneDrive\\Desktop\\MedSpeak\\server\\scripts\\voice-samples\\ta-voice_5.mp3"
+    }
+  ],
+  "zh": [
+    {
+      "voice": "voice_1",
+      "ok": true,
+      "bytes": 103341,
+      "file": "C:\\Users\\user\\OneDrive\\Desktop\\MedSpeak\\server\\scripts\\voice-samples\\zh-voice_1.mp3"
+    },
+    {
+      "voice": "voice_2",
+      "ok": true,
+      "bytes": 125229,
+      "file": "C:\\Users\\user\\OneDrive\\Desktop\\MedSpeak\\server\\scripts\\voice-samples\\zh-voice_2.mp3"
+    },
+    {
+      "voice": "voice_3",
+      "ok": true,
+      "bytes": 128685,
+      "file": "C:\\Users\\user\\OneDrive\\Desktop\\MedSpeak\\server\\scripts\\voice-samples\\zh-voice_3.mp3"
+    },
+    {
+      "voice": "voice_4",
+      "ok": true,
+      "bytes": 101805,
+      "file": "C:\\Users\\user\\OneDrive\\Desktop\\MedSpeak\\server\\scripts\\voice-samples\\zh-voice_4.mp3"
+    },
+    {
+      "voice": "voice_5",
+      "ok": true,
+      "bytes": 109485,
+      "file": "C:\\Users\\user\\OneDrive\\Desktop\\MedSpeak\\server\\scripts\\voice-samples\\zh-voice_5.mp3"
+    }
+  ]
+}
