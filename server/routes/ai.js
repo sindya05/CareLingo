@@ -173,7 +173,7 @@ function normaliseMultilingualDate(raw) {
       const tools2 = require('../services/appointmentTools');
       // The LLM sometimes invents a date that doesn't match the raw message (e.g. the
       // patient said "december 1" but the model sent "2028-12-28"). The raw message wins.
-      const rawMonthDay = message.match(/(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*s+\dd{1,2}|\dd{1,2}s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|disember)/i);
+      const rawMonthDay = message.match(/(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}|\d{1,2}\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|disember)/i);
       if (entities.date && rawMonthDay) {
         const parsedRaw = tools2.parseDateToISO(normaliseMultilingualDate(rawMonthDay[0]));
         if (parsedRaw?.iso && entities.date !== parsedRaw.iso) {
@@ -211,7 +211,7 @@ function normaliseMultilingualDate(raw) {
 
     // ---- Task cancellation: "forget it / don't book it / never mind" ----
     // Clears the pending workflow and task context WITHOUT touching any appointment.
-    const cancelTask = /\bb(forget it|forget the booking|don't book|do not book|never mind)\b/i.test(message);
+    const cancelTask = /\b(forget it|forget the booking|don't book|do not book|never mind)\b/i.test(message);
     if (cancelTask && pending && !confirm) {
       pendingStore.consumePending(uid, clientNonce || pending.nonce);
       await require('../services/taskContext').clear(uid).catch(() => {});
@@ -381,7 +381,7 @@ function normaliseMultilingualDate(raw) {
       const yc = taskCtx.yearClarification;
       const AFF = AFFIRMATIVE_RE.test(message.trim());
       const yearMatch = message.trim().match(YEAR_ONLY_RE);
-      const saysNo = /^(no|nope|nah|bukan|tidak|不|不是)/i.test(message.trim());
+      const saysNo = /^(no|nope|nah|bukan|tidak|不|不是)/i.test(message.trim());
       // Only interpret when the message is actually an answer to the year question
       // (affirmation / bare year / explicit no). Any other message — critically
       // "Yes please confirm" for an existing booking proposal — leaves the state and
@@ -395,7 +395,7 @@ function normaliseMultilingualDate(raw) {
         pending = null; // stale proposal gone — never confirm against it
         let rebuiltYear = null;
         if (AFF) rebuiltYear = yc.proposedYear;
-        else if (yearMatch) rebuiltYear = /^d{4}$/.test(yearMatch[1]) ? yearMatch[1] : convertCjkYear(yearMatch[1]);
+        else if (yearMatch) rebuiltYear = /^\d{4}$/.test(yearMatch[1]) ? yearMatch[1] : convertCjkYear(yearMatch[1]);
         else if (saysNo) {
           // "No" without a replacement year — re-ask ONCE, differently
           await require('../services/taskContext').update(uid, {
