@@ -147,6 +147,14 @@ function normaliseMultilingualDate(raw) {
     // booking — promote it (entities get filled by the fallback below; a pending
     // proposal with newly stated details is re-proposed, never auto-confirmed).
     const MULTILINGUAL_BOOKING = /(tempah|buat temu janji|முன்பதிவு|预约|預約)/i;
+
+    // Family-reply questions: "did my brother reply?", "read his message" — promote
+    // so the deterministic family_replies retrieval runs even if the LLM misclassifies.
+    const FAMILY_REPLY_ASK = /(did .*reply|any reply|read (his|her|their) message|read my family|family reply)/i;
+    if (['smalltalk', 'unclear', 'family_list'].includes(intent) && FAMILY_REPLY_ASK.test(message)) {
+      intent = 'read_family_replies';
+      result.intent = intent;
+    }
     if (['smalltalk', 'unclear'].includes(intent)
         && MULTILINGUAL_BOOKING.test(message)
         && !/\b(move|change|reschedul|swap|transfer|batalkan|tunda)\b/i.test(message)) {
@@ -190,6 +198,19 @@ function normaliseMultilingualDate(raw) {
     if (confirm && !AFFIRMATIVE.test(message.trim())) {
       confirm = false;
       entities.confirm = false;
+    }
+
+    // ---- Task cancellation: "forget it / don't book it / never mind" ----
+    // Clears the pending workflow and task context WITHOUT touching any appointment.
+    const cancelTask = /\bb(forget it|forget the booking|don't book|do not book|never mind)\b/i.test(message);
+    if (cancelTask && pending && !confirm) {
+      pendingStore.consumePending(uid, clientNonce || pending.nonce);
+      await require('../services/taskContext').clear(uid).catch(() => {});
+      return res.json({
+        reply: 'No problem — I have cancelled that pending request. Nothing was booked or changed. What would you like to do instead?',
+        intent: 'smalltalk', entities, missing: [], needsClarification: false,
+        action: null, pendingNonce: null,
+      });
     }
 
     // ---- Corrections: patient changes a pending proposal's details ----
@@ -602,7 +623,7 @@ function normaliseMultilingualDate(raw) {
       // the message as a NEW request so we never fake success for an action that wasn't proposed.
       // Booking-STATUS questions ("so you booked already?", "is it confirmed?") must NOT create
       // anything — retrieve the real records and answer from them.
-    const asksStatus = /\b(have you booked|did you book|so you booked|already booked|is my appointment|my appointment.*confirm|booking.*confirmed|confirm(ed)?\s*\?*.*yet|berjaya|sudah book|确认了吗|已确认|உறுதி)\b/i.test(message)
+    const asksStatus = /\b(have you booked|did you book|so you booked|already booked|is my appointment|my appointment|when is my|next appointment|who is my doctor|what time should i come|what is my appointment|my appointment.*confirm|booking.*confirmed|confirm(ed)?\s*\?*.*yet|berjaya|sudah book|确认了吗|已确认|உறுதி)\b/i.test(message)
         && !/\b(book|reserve)\b.*\b(for me|please|can you|saya nak|帮我)\b/i.test(message);
       if (asksStatus && intent !== 'cancel_appointment' && intent !== 'reschedule_appointment') {
         const mine = await require('../services/appointmentTools').getMyAppointments({ uid });

@@ -89,7 +89,7 @@ async function adminCallNext() {
     const nextNumber = (data.currentServing || 0) + 1;
     const entry = (data.entries || []).find((e) => e.number === nextNumber && !e.served && !e.cancelled);
     const entries = (data.entries || []).map((e) => (
-      e.number === nextNumber && !e.served && !e.cancelled ? { ...e, served: true, servedAt: FieldValue.serverTimestamp() } : e
+      e.number === nextNumber && !e.served && !e.cancelled ? { ...e, served: true, servedAt: new Date().toISOString() } : e
     ));
     tx.update(ref, { currentServing: nextNumber, entries, updatedAt: FieldValue.serverTimestamp() });
     return { number: nextNumber, hadEntry: Boolean(entry), patientUid: entry?.patientUid || null };
@@ -112,7 +112,7 @@ async function adminSkipAbsent() {
     const data = snap.data();
     const nextNumber = (data.currentServing || 0) + 1;
     const entries = (data.entries || []).map((e) => (
-      e.number === nextNumber && !e.served && !e.cancelled ? { ...e, missed: true, missedAt: FieldValue.serverTimestamp() } : e
+      e.number === nextNumber && !e.served && !e.cancelled ? { ...e, missed: true, missedAt: new Date().toISOString() } : e
     ));
     tx.update(ref, { currentServing: nextNumber, entries, updatedAt: FieldValue.serverTimestamp() });
     return { number: nextNumber };
