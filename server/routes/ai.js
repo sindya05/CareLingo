@@ -648,7 +648,8 @@ function normaliseMultilingualDate(raw) {
       // Booking-STATUS questions ("so you booked already?", "is it confirmed?") must NOT create
       // anything — retrieve the real records and answer from them.
     const asksStatus = /\b(have you booked|did you book|so you booked|already booked|is my appointment|my appointment|when is my|next appointment|who is my doctor|what time should i come|what is my appointment|my appointment.*confirm|booking.*confirmed|confirm(ed)?\s*\?*.*yet|berjaya|sudah book|确认了吗|已确认|உறுதி)\b/i.test(message)
-        && !/\b(book|reserve)\b.*\b(for me|please|can you|saya nak|帮我)\b/i.test(message);
+        && !/\b(book|reserve)\b.*\b(for me|please|can you|saya nak|帮我)\b/i.test(message)
+        && !/\b(move|change|reschedul|shift|push|swap|transfer)\b/i.test(message);
       if (asksStatus && intent !== 'cancel_appointment' && intent !== 'reschedule_appointment') {
         const mine = await require('../services/appointmentTools').getMyAppointments({ uid });
         actionResult = { action: 'my_appointments', ...mine };
