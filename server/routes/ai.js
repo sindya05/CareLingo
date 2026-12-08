@@ -67,11 +67,25 @@ function asksAvailabilityQuestion(message) {
 }
 
 const uid = req.user.uid;
+  // Firestore free-tier per-minute quotas intermittently fail reads/writes under load.
+  // A short backoff retry rides out the second-level recovery window transparently.
+  const isQuotaErr = (e) => /RESOURCE_EXHAUSTED|Quota exceeded|quota/i.test(String(e?.message || ''));
+  const withRetry = async (fn, attempts = 3) => {
+    let lastErr;
+    for (let i = 0; i < attempts; i++) {
+      try { return await fn(); } catch (e) {
+        lastErr = e;
+        if (!isQuotaErr(e)) throw e;
+        await new Promise((r) => setTimeout(r, 1200 * (i + 1)));
+      }
+    }
+    throw lastErr;
+  };
   try {
     let language = req.body.language;
     let patientName = null;
     try {
-      const snap = await getFirestore().doc(`users/${uid}`).get();
+      const snap = await withRetry(() => getFirestore().doc(`users/${uid}`).get());
       if (snap.exists === true || (typeof snap.exists === 'function' ? snap.exists() : snap.exists)) {
         patientName = String(snap.data().name || '').slice(0, 80);
         if (!language) language = snap.data().preferredLanguage;
@@ -87,8 +101,8 @@ const uid = req.user.uid;
     }));
     // Nonce echoed by the client for the confirmation turn; payload stays server-side
     const clientNonce = typeof req.body.pendingNonce === 'string' ? req.body.pendingNonce.slice(0, 64) : null;
-    const pending = pendingStore.peekPending(uid);
-    const taskCtx = await require('../services/taskContext').get(uid);
+    const pending = await withRetry(() => pendingStore.peekPending(uid));
+    const taskCtx = await withRetry(() => require('../services/taskContext').get(uid));
 
     // First model turn: understand intent + entities
     const result = await chat({
@@ -213,8 +227,8 @@ function normaliseMultilingualDate(raw) {
     // Clears the pending workflow and task context WITHOUT touching any appointment.
     const cancelTask = /\b(forget it|forget the booking|don't book|do not book|never mind)\b/i.test(message);
     if (cancelTask && pending && !confirm) {
-      pendingStore.consumePending(uid, clientNonce || pending.nonce);
-      await require('../services/taskContext').clear(uid).catch(() => {});
+      await pendingStore.consumePending(uid, clientNonce || pending.nonce);
+      await (async()=>{ try{ await require('../services/taskContext').clear(uid);}catch{} })().catch(() => {});
       return res.json({
         reply: 'No problem — I have cancelled that pending request. Nothing was booked or changed. What would you like to do instead?',
         intent: 'smalltalk', entities, missing: [], needsClarification: false,
@@ -233,7 +247,7 @@ function normaliseMultilingualDate(raw) {
         : pending.type === 'booking' ? 'book_appointment' : 'cancel_appointment';
       result.intent = intent;
       entities.appointmentId = pending.payload?.appointmentId || entities.appointmentId;
-      pendingStore.consumePending(uid, clientNonce || pending.nonce); // invalidate stale proposal
+      await pendingStore.consumePending(uid, clientNonce || pending.nonce); // invalidate stale proposal
     }
 
       // Resolve which action to run
@@ -248,7 +262,7 @@ function normaliseMultilingualDate(raw) {
     // When a booking proposal is pending and the patient states an exact time, re-propose
     // with that slot (a time is a PREFERENCE — it re-proposes, it never confirms).
     if (pending?.type === 'booking' && !confirm) {
-      const p = pendingStore.peekPendingFull(uid);
+      const p = await pendingStore.peekPendingFull(uid);
       const statedTime = entities?.time ? require('../services/appointmentTools').parseTimeToHHmm(entities.time) : null;
       // Bare-year correction: patient replies with just a year to an existing proposal —
       // replace the proposed year, keep the month/day/time, and re-propose.
@@ -260,7 +274,7 @@ function normaliseMultilingualDate(raw) {
         if (availability.error === 'invalid_date' || availability.error === 'past_date') {
           actionResult = { action: 'error', code: availability.error };
         } else {
-          const issued = pendingStore.createPending(uid, {
+          const issued = await pendingStore.createPending(uid, {
             type: 'booking',
             payload: { date: availability.date, time: availability.requestedTime, doctorId: availability.doctors?.[0]?.id || null },
           });
@@ -282,7 +296,7 @@ function normaliseMultilingualDate(raw) {
         if (availability.error === 'invalid_date' || availability.error === 'past_date') {
           actionResult = { action: 'error', code: availability.error };
         } else {
-          const issued = pendingStore.createPending(uid, {
+          const issued = await pendingStore.createPending(uid, {
             type: 'booking',
             payload: { date: availability.date, time: availability.requestedTime, doctorId: availability.doctors?.[0]?.id || null },
           });
@@ -391,7 +405,7 @@ function normaliseMultilingualDate(raw) {
       } else {
         // A pending proposal from before the clarification is stale — its date was the
         // one being questioned. Invalidate it so the rebuilt proposal gets a fresh nonce.
-        if (pending) pendingStore.consumePending(uid, clientNonce || pending.nonce);
+        if (pending) await pendingStore.consumePending(uid, clientNonce || pending.nonce);
         pending = null; // stale proposal gone — never confirm against it
         let rebuiltYear = null;
         if (AFF) rebuiltYear = yc.proposedYear;
@@ -504,15 +518,15 @@ function normaliseMultilingualDate(raw) {
 
     if (isConfirmationTurn) {
       // Validate + CONSUME the pending proposal (nonce + expiry + replay protection)
-      const consumed = pendingStore.consumePending(uid, clientNonce);
+      const consumed = await pendingStore.consumePending(uid, clientNonce);
       if (!consumed.ok) {
         // Proposal expired, lost (e.g. server restart) or nonce mismatch — do NOT execute.
         // Nonce mismatch with a live proposal: keep it, ask the patient to re-confirm (no
         // re-proposal — that would overwrite the original and invalidate its nonce).
         // Expired/lost: run a FRESH availability check on the stated date and re-propose.
         const tools = require('../services/appointmentTools');
-        if (consumed.code === 'nonce_mismatch' && pendingStore.peekPending(uid)) {
-          const still = pendingStore.peekPending(uid);
+        if (consumed.code === 'nonce_mismatch' && await pendingStore.peekPending(uid)) {
+          const still = await pendingStore.peekPending(uid);
           return res.json({
             reply: 'Something went out of sync with that request. Could you say "yes" again to confirm?',
             intent, entities, missing: [], needsClarification: true,
@@ -538,7 +552,7 @@ function normaliseMultilingualDate(raw) {
               action: null, pendingNonce: null, // clarification, not an action failure
             });
           }
-          const issued = pendingStore.createPending(uid, {
+          const issued = await pendingStore.createPending(uid, {
             type: 'booking',
             payload: { date: availability.date, time: availability.requestedTime, doctorId: availability.doctors?.[0]?.id || null },
           });
@@ -586,7 +600,7 @@ function normaliseMultilingualDate(raw) {
           if (availability.error === 'invalid_date' || !b?.date) {
             actionResult = { action: 'error', code: 'invalid_date' };
           } else {
-            const issued = pendingStore.createPending(uid, {
+            const issued = await pendingStore.createPending(uid, {
               type: 'booking',
               payload: { date: availability.date, time: availability.requestedTime || '10:00', doctorId: availability.doctors?.[0]?.id || null },
             });
@@ -657,7 +671,7 @@ function normaliseMultilingualDate(raw) {
         const b = actionResult.booking;
         // A concrete proposal supersedes any outstanding year-clarification.
         await require('../services/taskContext').update(uid, { yearClarification: null }).catch(() => {});
-        const issued = pendingStore.createPending(uid, {
+        const issued = await pendingStore.createPending(uid, {
           type: 'booking',
           payload: { date: b.date, time: b.time, doctorId: b.doctors?.[0]?.id || null },
         });
@@ -665,7 +679,7 @@ function normaliseMultilingualDate(raw) {
         actionResult.pendingNonce = issued.nonce;
         actionResult.expiresAt = issued.expiresAt;
       } else if (actionResult?.action === 'confirm_cancel') {
-        const issued = pendingStore.createPending(uid, {
+        const issued = await pendingStore.createPending(uid, {
           type: 'cancellation',
           payload: { appointmentId: actionResult.appointment.id },
         });
@@ -692,7 +706,7 @@ function normaliseMultilingualDate(raw) {
             action: actionResult, pendingNonce: null, replyLanguage: language,
           });
         }
-        const issued = pendingStore.createPending(uid, {
+        const issued = await pendingStore.createPending(uid, {
           type: 'reschedule',
           payload: { appointmentId: actionResult.appointment.id, newDate: actionResult.newDate, newTime: actionResult.newTime },
         });
@@ -947,8 +961,19 @@ function normaliseMultilingualDate(raw) {
       const status = { ai_not_configured: 503, ai_timeout: 504, ai_rate_limited: 429 }[err.code] || 502;
       return res.status(status).json({ error: err.message, code: err.code });
     }
-    console.error('[CareLingo AI] unexpected error:', err.message);
-    res.status(500).json({ error: 'Unexpected AI error. Please try again.' });
+    // Firestore free-tier quota exhaustion (RESOURCE_EXHAUSTED) comes through as a
+    // plain GoogleApiError — surface it as a retryable service-busy response, not a
+    // generic 500, so users understand the service will work again shortly.
+    const msg = String(err.message || '');
+    if (/RESOURCE_EXHAUSTED|Quota exceeded|quota/i.test(msg)) {
+      console.error('[CareLingo AI] quota exceeded (retryable):', msg.slice(0, 120));
+      return res.status(429).json({
+        error: 'The clinic service is very busy right now. Please wait a few seconds and try again.',
+        code: 'service_busy',
+      });
+    }
+    console.error('[CareLingo AI] unexpected error:', msg);
+    res.status(500).json({ error: 'Unexpected AI error. Please try again.', code: 'internal_error' });
   }
 });
 

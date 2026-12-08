@@ -15,9 +15,24 @@ const TTL_MS = 30 * 60 * 1000; // 30 minutes
 
 function col() { return getFirestore().collection('taskContext'); }
 
+// Free-tier Firestore intermittently throws RESOURCE_EXHAUSTED under load; a short
+// backoff retry rides out the second-level recovery window transparently.
+const isQuotaErr = (e) => /RESOURCE_EXHAUSTED|Quota exceeded|quota/i.test(String(e?.message || ''));
+async function withRetry(fn, attempts = 3) {
+  let lastErr;
+  for (let i = 0; i < attempts; i++) {
+    try { return await fn(); } catch (e) {
+      lastErr = e;
+      if (!isQuotaErr(e)) throw e;
+      await new Promise((r) => setTimeout(r, 1200 * (i + 1)));
+    }
+  }
+  throw lastErr;
+}
+
 async function get(uid) {
   try {
-    const snap = await col().doc(uid).get();
+    const snap = await withRetry(() => col().doc(uid).get());
     if (!snap.exists) return null;
     const data = snap.data();
     if (!data.updatedAt || Date.now() - data.updatedAt.toMillis() > TTL_MS) return null;
@@ -27,10 +42,10 @@ async function get(uid) {
 
 async function update(uid, patch) {
   try {
-    await col().doc(uid).set({
+    await withRetry(() => col().doc(uid).set({
       ...patch,
       updatedAt: FieldValue.serverTimestamp(),
-    }, { merge: true });
+    }, { merge: true }));
   } catch { /* context is best-effort; never block the task */ }
 }
 

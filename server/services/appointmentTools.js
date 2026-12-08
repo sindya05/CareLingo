@@ -17,6 +17,21 @@ const SLOT_TIMES = ['09:00', '09:30', '10:00', '10:30', '11:00', '11:30', '14:00
 
 function db() { return getFirestore(); }
 
+// Free-tier Firestore intermittently throws RESOURCE_EXHAUSTED under load; a short
+// backoff retry rides out the second-level recovery window transparently.
+const isQuotaErr = (e) => /RESOURCE_EXHAUSTED|Quota exceeded|quota/i.test(String(e?.message || ''));
+async function withRetry(fn, attempts = 3) {
+  let lastErr;
+  for (let i = 0; i < attempts; i++) {
+    try { return await fn(); } catch (e) {
+      lastErr = e;
+      if (!isQuotaErr(e)) throw e;
+      await new Promise((r) => setTimeout(r, 1200 * (i + 1)));
+    }
+  }
+  throw lastErr;
+}
+
 /** Parse "6 PM", "18:00", "6.30 pm", "10", "sixteen", "threethirty" → HH:mm 24h.
  * Bare numbers are accepted as clock hours (9..12 → morning, 13..18 → afternoon). */
 function parseTimeToHHmm(raw) {
@@ -224,12 +239,12 @@ function addDays(isoDate, n) {
 // ---------------- Read tools ----------------
 
 async function getAvailableClinics() {
-  const snap = await db().collection('clinics').get();
+  const snap = await withRetry(() => db().collection('clinics').get());
   return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
 }
 
 async function getAvailableDoctors(clinicId = DEMO_CLINIC_ID) {
-  const snap = await db().collection('doctors').where('clinicId', '==', clinicId).get();
+  const snap = await withRetry(() => db().collection('doctors').where('clinicId', '==', clinicId).get());
   return snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((d) => d.active !== false);
 }
 
@@ -265,11 +280,11 @@ async function checkAppointmentAvailability({ date, time, doctorId = null }) {
 
   // Booked slots for that date, per doctor (per-doctor availability model: two
   // doctors MAY see patients at the same time — a doctor+time pair is the resource)
-  const apptSnap = await db().collection('appointments')
+  const apptSnap = await withRetry(() => db().collection('appointments')
     .where('clinicId', '==', DEMO_CLINIC_ID)
     .where('date', '==', isoDate)
     .where('status', '==', 'confirmed')
-    .get();
+    .get());
   const booked = new Set(apptSnap.docs.map((d) => `${d.data().doctorId}_${d.data().time}`));
 
   let free;
@@ -342,7 +357,7 @@ async function bookAppointment({ uid, patientName, date, time, doctorId, notes =
   const ref = db().collection('appointments').doc();
 
   try {
-    const result = await db().runTransaction(async (tx) => {
+    const result = await withRetry(() => db().runTransaction(async (tx) => {
       // (1)+(2) per-doctor double-booking check — authoritative, in-transaction
       const doctorSlotQuery = await tx.get(db().collection('appointments')
         .where('clinicId', '==', DEMO_CLINIC_ID)
@@ -391,7 +406,7 @@ async function bookAppointment({ uid, patientName, date, time, doctorId, notes =
 
       tx.set(ref, payload);
       return { reserveResult };
-    });
+    }));
     const saved = (await ref.get()).data();
     const result0 = { ok: true, appointment: { id: ref.id, ...saved }, reserveResult: result.reserveResult };
     await notifyAppointmentChange(result0.appointment, 'appointment_booked');
@@ -426,9 +441,9 @@ function makeReference() {
 }
 
 async function getMyAppointments({ uid, includeCancelled = false }) {
-  const snap = await db().collection('appointments')
+  const snap = await withRetry(() => db().collection('appointments')
     .where('patientUid', '==', uid)
-    .get();
+    .get());
   const rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
   const today = iso(new Date());
   return {
@@ -481,7 +496,7 @@ async function findMyAppointment({ uid, date = null, time = null }) {
 
 /** Fetch a single appointment doc if (and only if) it belongs to this patient. */
 async function getAppointmentById(uid, appointmentId) {
-  const snap = await db().collection('appointments').doc(appointmentId).get();
+  const snap = await withRetry(() => db().collection('appointments').doc(appointmentId).get());
   if (!snap.exists) return null;
   const data = snap.data();
   return data.patientUid === uid ? { id: snap.id, ...data } : null;
@@ -490,13 +505,13 @@ async function getAppointmentById(uid, appointmentId) {
 async function cancelAppointment({ uid, appointmentId }) {
   const ref = db().collection('appointments').doc(appointmentId);
   try {
-    await db().runTransaction(async (tx) => {
+    await withRetry(() => db().runTransaction(async (tx) => {
       const doc = await tx.get(ref);
       if (!doc.exists) throw new Error('not_found');
       if (doc.data().patientUid !== uid) throw new Error('forbidden'); // ownership check
       if (doc.data().status !== 'confirmed') throw new Error('not_confirmable');
       tx.update(ref, { status: 'cancelled', updatedAt: FieldValue.serverTimestamp() });
-    });
+    }));
   } catch (err) {
     // Conform to the tools' { ok, error } contract — callers map codes to friendly
     // replies; a raw throw here would surface as an unhandled 500.
@@ -531,7 +546,7 @@ async function rescheduleAppointment({ uid, appointmentId, date, time }) {
   // inside it, so a concurrent cancellation can never be resurrected and a slot
   // taken between the pre-check and commit is rejected atomically.
   try {
-    await db().runTransaction(async (tx) => {
+    await withRetry(() => db().runTransaction(async (tx) => {
       const txDoc = await tx.get(ref);
       if (!txDoc.exists) throw new Error('not_found');
       const data = txDoc.data();
@@ -562,7 +577,7 @@ async function rescheduleAppointment({ uid, appointmentId, date, time }) {
         history: [...(data.history || []), { date: data.date, time: data.time, changedAt: new Date().toISOString() }],
         updatedAt: FieldValue.serverTimestamp(),
       });
-    });
+    }));
   } catch (err) {
     if (err.message === 'slot_taken') return { ok: false, error: 'slot_taken', alternatives: await slotAlternatives(isoDate, hhmm) };
     if (['not_found', 'forbidden', 'not_confirmable', 'duplicate_appointment', 'past_date'].includes(err.message)) {
@@ -601,13 +616,13 @@ async function notifyAppointmentChange(appointment, kind) {
     if (!content) return;
     // Deterministic ID: same appointment + same kind + same final slot = one notification
     const notifId = `appt_${a.id}_${kind}_${a.date}_${a.time}`;
-    await db().collection('notifications').doc(notifId).set({
+    await withRetry(() => db().collection('notifications').doc(notifId).set({
       ...content,
       recipientUid: a.patientUid,
       appointmentRef: a.id,
       read: false,
       createdAt: FieldValue.serverTimestamp(),
-    });
+    }));
   } catch (e) {
     console.error('[CareLingo] appointment notification failed (appointment unaffected):', e.message);
   }
@@ -619,7 +634,7 @@ async function notifyAppointmentChange(appointment, kind) {
 function queueDocId() { return `${DEMO_CLINIC_ID}_${iso(new Date())}`; }
 
 async function getQueueStatus({ uid }) {
-  const q = await db().doc(`queues/${queueDocId()}`).get();
+  const q = await withRetry(() => db().doc(`queues/${queueDocId()}`).get());
   if (!q.exists) return { queueOpen: false, message: 'no_queue_today' };
   const data = q.data();
   const mine = (data.entries || []).find((e) => e.patientUid === uid && !e.served && !e.cancelled);
@@ -634,7 +649,7 @@ async function getQueueStatus({ uid }) {
 
 async function checkInPatient({ uid, patientName, appointmentId = null }) {
   const qRef = db().doc(`queues/${queueDocId()}`);
-  const result = await db().runTransaction(async (tx) => {
+  const result = await withRetry(() => db().runTransaction(async (tx) => {
     const q = await tx.get(qRef);
     let data;
     if (!q.exists) {
@@ -652,7 +667,7 @@ async function checkInPatient({ uid, patientName, appointmentId = null }) {
     const entry = { patientUid: uid, patientName: patientName || null, number, appointmentId, checkedInAt: new Date().toISOString(), served: false, cancelled: false };
     tx.update(qRef, { lastNumber: number, entries: [...entries, entry], updatedAt: FieldValue.serverTimestamp() });
     return { ok: true, alreadyQueued: false, number, patientsAhead: Math.max(0, number - data.currentServing) };
-  });
+  }));
   return result;
 }
 
@@ -687,8 +702,8 @@ async function evaluateQueueNotifications() {
     const dateKey = data.date || iso(new Date());
 
     // Active caregivers with the receive_queue_updates permission, per patient
-    const linksSnap = await db().collection('familyLinks')
-      .where('status', '==', 'active').get();
+    const linksSnap = await withRetry(() => db().collection('familyLinks')
+      .where('status', '==', 'active').get());
     const caregiversByPatient = new Map();
     for (const d of linksSnap.docs) {
       const l = d.data();
@@ -724,14 +739,14 @@ async function evaluateQueueNotifications() {
 
     for (const ev of events) {
       const notifId = `queue_${dateKey}_${ev.entry.number}_${ev.kind}`;
-      await db().collection('notifications').doc(notifId).set({
+      await withRetry(() => db().collection('notifications').doc(notifId).set({
         type: `queue_${ev.kind}`,
         title: ev.title,
         body: ev.body,
         recipientUid: ev.uid,
         read: false,
         createdAt: FieldValue.serverTimestamp(),
-      });
+      }));
       notified++;
       // Caregivers with the permission get the same event, addressed to them
       for (const cgUid of (caregiversByPatient.get(ev.uid) || [])) {
@@ -756,9 +771,9 @@ async function evaluateQueueNotifications() {
 
 /** Scanned external appointment cards belonging to this patient. */
 async function getMyScannedAppointments({ uid }) {
-  const snap = await db().collection('scannedAppointments')
+  const snap = await withRetry(() => db().collection('scannedAppointments')
     .where('ownerUid', '==', uid)
-    .get();
+    .get());
   const today = iso(new Date());
   const rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
     .filter((a) => a.status !== 'deleted');
