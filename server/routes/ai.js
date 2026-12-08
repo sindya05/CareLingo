@@ -59,7 +59,14 @@ router.post('/receptionist', verifyAuth(false), aiRateLimit, async (req, res) =>
   const { errors, message } = validateChatBody(req.body);
   if (errors.length) return res.status(400).json({ error: errors.join(' ') });
 
-  const uid = req.user.uid;
+  /** Availability-question detection — the patient asks about days, not a stale date. */
+function asksAvailabilityQuestion(message) {
+  const bd = String.fromCharCode(92) + 'b';
+  return new RegExp(bd + 'b(what day|which day|when can|who is free|any day|any other day|which doctor|available appointment)').test(message || '')
+    && !new RegExp(bd + 'b(book|reserve|tempah)').test(message || '');
+}
+
+const uid = req.user.uid;
   try {
     let language = req.body.language;
     let patientName = null;
@@ -271,8 +278,11 @@ function normaliseMultilingualDate(raw) {
       // While a year-clarification is pending, the stored requestedDate is the INVALID
       // date the patient was asked about — never re-inject it here; the clarification
       // resolution block below interprets the answer and writes a corrected date.
-      const clarifying = Boolean(taskCtx.yearClarification);
-      if (inheritsDates && !clarifying && !entities.date && taskCtx.requestedDate) entities.date = taskCtx.requestedDate;
+      const asksAvail = asksAvailabilityQuestion(message);
+      const clarifying = Boolean(taskCtx.yearClarification) || asksAvail;
+      if (asksAvail) { entities.date = null; entities.time = null; entities.timePreference = null; }
+      const freshDateInMessage = /\bb(tomorrow|today|tonight|yesterday|monday|tuesday|wednesday|thursday|friday|saturday|sunday|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|januari|februari|mac|mei|ogos|disember| esok|hari ini|minggu|month|week)\bb/i.test(message);
+      if (inheritsDates && !clarifying && !freshDateInMessage && !entities.date && taskCtx.requestedDate) entities.date = taskCtx.requestedDate;
       if (inheritsDates && !clarifying && !entities.time && !entities.timePreference && taskCtx.requestedTime) entities.time = taskCtx.requestedTime;
       if (taskCtx.task === 'reschedule') {
         // continuing a reschedule — the target appointment is already known
@@ -491,7 +501,7 @@ function normaliseMultilingualDate(raw) {
           if (availability.error === 'invalid_date' || availability.error === 'past_date' || availability.error === 'year_unclear') {
             return res.json({
               reply: availability.error === 'past_date'
-                ? 'That date has already passed — please choose a future date.'
+                ? "I'm sorry, that date has already passed. Would you like me to check available appointments for today or another date?"
                 : "I couldn't understand that date. Could you say it again?",
               intent, entities, missing: ['date'], needsClarification: true,
               action: null, pendingNonce: null, // clarification, not an action failure
@@ -592,7 +602,7 @@ function normaliseMultilingualDate(raw) {
       // the message as a NEW request so we never fake success for an action that wasn't proposed.
       // Booking-STATUS questions ("so you booked already?", "is it confirmed?") must NOT create
       // anything — retrieve the real records and answer from them.
-      const asksStatus = /\b(have you booked|did you book|so you booked|already booked|is my appointment|my appointment.*confirm|booking.*confirmed|confirm(ed)?\s*\?*.*yet|berjaya|sudah book|确认了吗|已确认|உறுதி)\b/i.test(message)
+    const asksStatus = /\b(have you booked|did you book|so you booked|already booked|is my appointment|my appointment.*confirm|booking.*confirmed|confirm(ed)?\s*\?*.*yet|berjaya|sudah book|确认了吗|已确认|உறுதி)\b/i.test(message)
         && !/\b(book|reserve)\b.*\b(for me|please|can you|saya nak|帮我)\b/i.test(message);
       if (asksStatus && intent !== 'cancel_appointment' && intent !== 'reschedule_appointment') {
         const mine = await require('../services/appointmentTools').getMyAppointments({ uid });
@@ -614,6 +624,8 @@ function normaliseMultilingualDate(raw) {
       console.log("[CareLingo AI] staging:", actionResult && actionResult.action);
       if (actionResult?.action === 'confirm_booking') {
         const b = actionResult.booking;
+        // A concrete proposal supersedes any outstanding year-clarification.
+        await require('../services/taskContext').update(uid, { yearClarification: null }).catch(() => {});
         const issued = pendingStore.createPending(uid, {
           type: 'booking',
           payload: { date: b.date, time: b.time, doctorId: b.doctors?.[0]?.id || null },
@@ -735,7 +747,7 @@ function normaliseMultilingualDate(raw) {
     let finalReply = statusReply || reply;
     const factActions = new Set([      'confirm_booking', 'booking_confirmed', 'cancel_done', 'reschedule_done',
       'slot_taken', 'queue_status', 'checked_in', 'scanned_read', 'scanned_list',
-      'confirm_cancel', 'confirm_reschedule', 'confirm_reschedule_pending', 'error',
+      'confirm_cancel', 'confirm_reschedule', 'confirm_reschedule_pending', 'error', 'availability_dates',
       'family_replies', 'family_message_sent', 'confirm_grant_permission', 'family_permission_granted', 'human_handover',
       'family_list', 'family_assistance_sent',
     ]);
@@ -772,6 +784,12 @@ function normaliseMultilingualDate(raw) {
           finalReply = st.rescheduleDoneSummary(a.appointment, language);
           usedTemplate = true;
           break;
+        case 'availability_dates': {
+          const ds = (a.dates || []).map((d) => `${st.spokenDate(d.date, language)} with ${d.doctor} (${(d.times || []).slice(0, 2).map((t) => st.spokenTimeNatural(t, language)).join(', ')})`);
+          finalReply = 'Here are the next available appointment days: ' + ds.join('; ') + '. Which day would you like?';
+          usedTemplate = true;
+          break;
+        }
         case 'slot_taken':
           finalReply = st.slotTakenSummary({ date: a.date || entities.date, alternatives: a.alternatives }, language);
           usedTemplate = true;
@@ -838,7 +856,7 @@ function normaliseMultilingualDate(raw) {
             no_appointments: 'You don\'t have any upcoming appointments to change right now.',
             invalid_date: 'I couldn\'t understand that date. Could you tell me the day and time again — for example "Friday morning" or "December 23 at 10 AM"?',
             invalid_date_time: 'I need both a date and a time to do that. For example: "Friday at 10 AM".',
-            past_date: 'That date has already passed. Please choose a future date.',
+            past_date: "I'm sorry, that date has already passed. Would you like me to check available appointments for today or another date?",
           };
           if (honest[a.code]) { finalReply = honest[a.code]; usedTemplate = true; }
           break;

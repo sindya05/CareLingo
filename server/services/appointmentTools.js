@@ -25,6 +25,12 @@ function parseTimeToHHmm(raw) {
   // Multilingual hour markers: Tamil "மணி" (o'clock), Mandarin "点/点鐘". The digits
   // carry the hour; afternoon words (மதியம்/下午) are handled by the caller's context.
   t = t.replace(/\s*(மணி|点鐘|点)\s*$/, '').trim();
+  // Strip conversational filler so "I want nine thirty AM", "nine thirty can ah?" and
+  // "okay, nine thirty" all reduce to the core time expression.
+  t = t.replace(/^(i want|can i get|i'd like|okay|ok|please|can|how about|i prefer|make it)\s+/g, '').trim();
+  t = t.replace(/\s*(can ah\??|can or not\?*|please|\?)\s*$/g, '').trim();
+  // "9.30" → "9:30" (dot separator common in Malaysian usage)
+  t = t.replace(/^(\d{1,2})\.(\d{2})\b/, '$1:$2');
   let m = t.match(/^(\d{1,2})(?::(\d{2}))?(?:\s*(am|pm|a\.m\.|p\.m\.))?$/);
   if (m) {
     let h = parseInt(m[1], 10);
@@ -42,15 +48,40 @@ function parseTimeToHHmm(raw) {
   }
   m = t.match(/^(\d{1,2}):(\d{2})$/);
   if (m) return `${String(Math.min(23, +m[1])).padStart(2, '0')}:${m[2]}`;
-  // English word numbers ("ten am", "sixteen", "three thirty pm")
-  const words = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, noon: 12, midday: 12 };
+  // English word numbers ("ten am", "sixteen", "three thirty pm", "nine thirty",
+  // "half past nine", "quarter past nine", "quarter to ten", "nine o'clock",
+  // "nine in the morning", "two thirty in the afternoon", "twelve noon")
+  const words = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, noon: 12, midday: 12, midnight: 0 };
   const halves = { thirty: 30, fifteen: 15, 'half': 30, fifteen2: 15 };
-  const wm = t.match(/^([a-z]+)(?:\s*([a-z]+))?\s*(am|pm)?$/);
+  const quarters = { quarter: 15 };
+  // strip filler phrases so "nine thirty in the morning", "half past nine in the
+  // morning", "nine o'clock" all reduce to the core pattern
+  const mer = (t.match(/(pm|p\.m\.|afternoon|tengah hari|petang)/) || [])[0] || '';
+  let core = t
+    .replace(/\s*o'?clock\s*/, ' ')
+    .replace(/\s*in the (morning|afternoon|evening)\s*/, ' ')
+    .replace(/\s*(am|pm|a\.m\.|p\.m\.)\s*/, ' ')
+    .replace(/\s*(pg|pagi|tengah hari|petang|malam|afternoon)\s*/, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  // "half past nine" / "quarter past nine" / "quarter to ten"
+  const hp = core.match(/^(half past|quarter past|quarter to)\s+([a-z]+)$/);
+  if (hp && words[hp[2]] !== undefined) {
+    let h = words[hp[2]];
+    let min = hp[1] === 'half past' ? 30 : hp[1] === 'quarter past' ? 15 : 45;
+    if (min === 45) h = (words[hp[2]] - 1 + 24) % 24; // quarter TO ten = 09:45
+    if (mer && /(pm|p.m.|afternoon|tengah hari|petang)/.test(mer) && h < 12) h += 12;
+    return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
+  }
+  // "nine thirty", "nine thirty am", "ten fifteen", "noon"
+  const wm = core.match(/^([a-z]+)(?:\s+([a-z]+))?\s*(am|pm)?$/);
   if (wm && words[wm[1]] !== undefined) {
     let h = words[wm[1]];
     let min = 0;
     if (wm[2] && halves[wm[2]]) min = halves[wm[2]];
-    if (wm[3] === 'pm' && h < 12) h += 12;
+    else if (wm[2] && quarters[wm[2]]) min = quarters[wm[2]];
+    if ((wm[3] === 'pm' || (mer && /(pm|afternoon|tengah hari|petang)/.test(mer)) ) && h < 12) h += 12;
+    if (wm[3] === 'am' && h === 12 && !wm[2]) h = 0; // "twelve am" = midnight
     if (h >= 0 && h <= 23) return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
   }
   return null;
@@ -95,11 +126,9 @@ function parseDateToISO(raw) {
     const [y, mo, d] = [parseInt(m[1], 10), parseInt(m[2], 10) - 1, parseInt(m[3], 10)];
     const stated = strictDate(y, mo, d);
     if (!stated) return null; // impossible calendar date — never substitute another
-    const todayMid = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-    if (stated < todayMid) {
-      // Explicit past year — never silently change it; report so the AI can ask
-      return { iso: iso(stated), yearInvented: true, statedYear: y };
-    }
+    // ISO form always carries an EXPLICIT year — a past ISO date is simply a past
+    // date (the caller explains "has already passed"), never an ambiguous year to
+    // question. This produced the wrong "did you mean 2027?" for "December 5 2026".
     return { iso: t, yearInvented: false };
   }
   // Word-number days. Lookup normalises separators: "twentyfourth" / "twenty fourth" /

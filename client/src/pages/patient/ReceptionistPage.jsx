@@ -69,18 +69,33 @@ export default function ReceptionistPage() {
     let card = null;
     if (action.action === 'confirm_booking') {
       const b = action.booking;
-      card = {
-        kind: b.available ? 'confirm' : 'unavailable',
-        title: b.available ? '📅 Appointment proposal — confirm?' : '📅 Requested time unavailable',
-        rows: [
-          ['Clinic', b.clinic],
-          ['Date', b.date],
-          ['Time', b.time || '—'],
-          ...(b.doctors?.length ? [['Doctor', b.doctors[0].name]] : []),
-        ],
-        alternatives: b.available ? [] : (b.alternatives || []),
-        timeNotOffered: b.timeNotOffered,
-      };
+      if (b.available === null && b.periodOptions?.length) {
+        // Preference-only proposal (patient said "morning", no exact time) — show
+        // selectable available times, NOT an "unavailable" card.
+        card = {
+          kind: 'options',
+          title: '🕘 Available ' + (b.period || '') + ' appointments — pick a time',
+          rows: [
+            ['Clinic', b.clinic],
+            ['Date', b.date],
+            ...(b.doctors?.length ? [['Doctor', b.doctors[0].name]] : []),
+          ],
+          selectableTimes: b.periodOptions,
+        };
+      } else {
+        card = {
+          kind: b.available ? 'confirm' : 'unavailable',
+          title: b.available ? '📅 Appointment proposal — confirm?' : '📅 Requested time unavailable',
+          rows: [
+            ['Clinic', b.clinic],
+            ['Date', b.date],
+            ['Time', b.time || '—'],
+            ...(b.doctors?.length ? [['Doctor', b.doctors[0].name]] : []),
+          ],
+          alternatives: b.available ? [] : (b.alternatives || []),
+          timeNotOffered: b.timeNotOffered,
+        };
+      }
     } else if (action.action === 'booking_confirmed') {
       const a = action.appointment;
       card = {
@@ -323,7 +338,19 @@ export default function ReceptionistPage() {
     if (tts.speaking) tts.stop();
     if (voice.recording) { voice.stop(); return; }
     if (voice.processing) { voice.cancelAll(); return; }
-    if (!voiceConsent) return; // consent card handles this
+    // One-click activation: the first microphone press grants consent, unlocks audio
+    // and starts listening — no separate "Enable Voice" click required.
+    if (!voiceConsent) {
+      grantVoiceConsent();
+      tts.unlockAudio();
+      try {
+        await tts.speak('Hello! I am your CareLingo voice assistant. How can I help you today?');
+        sessionStorage.setItem('cl_voice_activated', 'yes');
+        setVoiceActivated(true);
+      } catch (err) {
+        setShowDiagnostics(true);
+      }
+    }
     await voice.start();
   };
 
@@ -631,6 +658,27 @@ export default function ReceptionistPage() {
                 <div style={{ fontWeight: 600, marginBottom: 4 }}>Available alternatives:</div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
                   {m.card.alternatives.map((a, j) => <span key={j} className="badge">{typeof a === 'string' ? a : (a.date || a)}</span>)}
+                </div>
+              </div>
+            )}
+            {(m.card.selectableTimes || []).length > 0 && (
+              <div style={{ marginTop: '0.6rem' }}>
+                <div style={{ fontWeight: 600, marginBottom: 4 }}>Available times — tap to choose:</div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
+                  {m.card.selectableTimes.map((tm) => (
+                    <button
+                      key={tm}
+                      type="button"
+                      className="btn btn-secondary"
+                      style={{ minHeight: 44, padding: '0.3rem 0.9rem' }}
+                      onClick={() => submitMessage(String(tm))}
+                    >
+                      🕐 {tm}
+                    </button>
+                  ))}
+                </div>
+                <div style={{ color: 'var(--muted)', fontSize: '0.88rem', marginTop: 4 }}>
+                  Picking a time shows a booking proposal — nothing is booked until you confirm.
                 </div>
               </div>
             )}

@@ -69,6 +69,25 @@ async function dispatch({ uid, patientName, intent, entities, confirm }) {
           return { action: 'error', code: 'clinic_closed', alternatives: av.alternatives || [] };
         }
       }
+      // General availability inquiry without a date ("what day can I meet doctor?"):
+      // scan forward and present real available dates instead of an error.
+      if (!date) {
+        const found = [];
+        const todayD = new Date();
+        for (let off = 0; off <= 14 && found.length < 3; off++) {
+          const d = new Date(todayD); d.setDate(d.getDate() + off);
+          const pad = (n) => String(n).padStart(2, '0');
+          const iso = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+          const av = await tools.checkAppointmentAvailability({ date: iso }).catch(() => null);
+          if (av && av.available && (av.doctors || []).length) {
+            found.push({ date: iso, doctor: av.doctors[0].name, times: (av.slotTimes || []).slice(0, 3) });
+          }
+        }
+        if (found.length) {
+          return { action: 'availability_dates', dates: found };
+        }
+        return { action: 'error', code: 'no_availability' };
+      }
       const availability = await tools.checkAppointmentAvailability({ date, time });
       if (availability.error === 'invalid_date') {
         return { action: 'error', code: 'invalid_date' };
