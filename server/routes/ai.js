@@ -171,6 +171,15 @@ function normaliseMultilingualDate(raw) {
     // consumes the filled entities and stages a fresh, correctly slotted proposal.
     if (intent === 'book_appointment' || bookingVerbMatch(message)) {
       const tools2 = require('../services/appointmentTools');
+      // The LLM sometimes invents a date that doesn't match the raw message (e.g. the
+      // patient said "december 1" but the model sent "2028-12-28"). The raw message wins.
+      const rawMonthDay = message.match(/(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*s+\dd{1,2}|\dd{1,2}s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|disember)/i);
+      if (entities.date && rawMonthDay) {
+        const parsedRaw = tools2.parseDateToISO(normaliseMultilingualDate(rawMonthDay[0]));
+        if (parsedRaw?.iso && entities.date !== parsedRaw.iso) {
+          entities.date = parsedRaw.iso;
+        }
+      }
       if (!entities.date) {
         // Multi-language month words too (Malay "Disember", Tamil "டிசம்பர்", Mandarin numbers)
         const mDate = message.match(
@@ -383,6 +392,7 @@ function normaliseMultilingualDate(raw) {
         // A pending proposal from before the clarification is stale — its date was the
         // one being questioned. Invalidate it so the rebuilt proposal gets a fresh nonce.
         if (pending) pendingStore.consumePending(uid, clientNonce || pending.nonce);
+        pending = null; // stale proposal gone — never confirm against it
         let rebuiltYear = null;
         if (AFF) rebuiltYear = yc.proposedYear;
         else if (yearMatch) rebuiltYear = /^d{4}$/.test(yearMatch[1]) ? yearMatch[1] : convertCjkYear(yearMatch[1]);
