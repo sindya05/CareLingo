@@ -3,6 +3,7 @@
  * audio pipeline independently and see the exact result including browser errors.
  * Accessible from the receptionist and scanner pages.
  */
+import { apiUrl } from '../utils/apiBase';
 import { useRef, useState } from 'react';
 import { synthesizeSpeech } from '../services/aiClient';
 
@@ -50,7 +51,7 @@ export default function AudioDiagnostic({ language = 'en', onClose }) {
         setResult(id, '✅ ILMU TTS audio played', 'Speech API and playback working.');
       } else if (id === 'backend') {
         const token = await (await import('../firebase/config')).auth.currentUser?.getIdToken();
-        const r = await fetch('/api/ai/speak', {
+        const r = await fetch(apiUrl('/api/ai/speak'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
           body: JSON.stringify({ text: 'This is the backend endpoint test.', language, speed: 1.0 }),

@@ -125,12 +125,33 @@ async function adminSkipAbsent() {
 }
 
 
+/**
+ * Demo-admin data isolation: the shared demonstration account must never see
+ * real users. It is restricted to fictional test/seed accounts (example.com
+ * / carelingo.test emails and known fictional profiles); everything else is
+ * filtered out SERVER-SIDE before any data leaves the database.
+ */
+const DEMO_ADMIN_EMAIL = 'admin.demo@carelingo.test';
+function isDemoAdmin(req) {
+  return String(req.user?.email || '').toLowerCase() === DEMO_ADMIN_EMAIL;
+}
+const DEMO_UID_ALLOW = new Set([
+  // Known fictional seed/test accounts created for the hackathon demo
+]);
+async function demoIsolationFilter(users) {
+  return users.filter((u) => {
+    const email = String(u.email || '').toLowerCase();
+    return email.endsWith('@example.com') || email.endsWith('@carelingo.test');
+  });
+}
+
 /** Patient search by name/email — minimal fields only (admin-claim gated). */
-async function searchPatients(term) {
+async function searchPatients(term, { demoAdmin = false } = {}) {
   const q = String(term || '').trim().toLowerCase();
   const snap = await db().collection('users').where('role', '==', 'patient').get();
-  return snap.docs
-    .map((d) => ({ uid: d.id, ...d.data() }))
+  let users = snap.docs.map((d) => ({ uid: d.id, ...d.data() }));
+  if (demoAdmin) users = await demoIsolationFilter(users);
+  return users
     .filter((u) => !q || (u.name || '').toLowerCase().includes(q) || (u.email || '').toLowerCase().includes(q))
     .slice(0, 50)
     .map((u) => ({
@@ -143,14 +164,21 @@ async function searchPatients(term) {
 }
 
 /** Appointment management — filterable list (date/status/patientUid). */
-async function listAppointments({ date, status, patientUid, limit = 100 }) {
+async function listAppointments({ date, status, patientUid, limit = 100, demoAdmin = false }) {
   let q = db().collection('appointments').where('clinicId', '==', DEMO_CLINIC_ID);
   if (date) q = q.where('date', '==', date);
   if (status) q = q.where('status', '==', status);
   if (patientUid) q = q.where('patientUid', '==', patientUid);
   const snap = await q.limit(Math.min(limit, 200)).get();
-  return snap.docs.map((d) => ({ id: d.id, ...d.data() }))
+  let rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
     .sort((a, b) => (b.date + (b.time || '')).localeCompare(a.date + (a.time || '')));
+  if (demoAdmin) {
+    // Restrict to appointments of fictional test accounts only.
+    const users = await db().collection('users').where('role', 'in', ['patient', 'caregiver']).get();
+    const demoUids = new Set((await demoIsolationFilter(users.docs.map((d) => ({ uid: d.id, ...d.data() })))).map((u) => u.uid));
+    rows = rows.filter((a) => demoUids.has(a.patientUid));
+  }
+  return rows;
 }
 
 /** Admin cancel an appointment (status management, transaction-guarded). */
@@ -192,5 +220,5 @@ async function scheduleImpact(doctorId, newWorkingDays) {
   return { upcomingCount: future.length, clashCount: clashes.length, clashes: clashes.slice(0, 5).map((a) => ({ date: a.date, time: a.time, reference: a.reference })) };
 }
 
-module.exports = { getDashboardStats, listDoctors, updateDoctor, adminCallNext, adminSkipAbsent, searchPatients, listAppointments, adminCancelAppointment, scheduleImpact };
+module.exports = { getDashboardStats, listDoctors, updateDoctor, adminCallNext, adminSkipAbsent, searchPatients, listAppointments, adminCancelAppointment, scheduleImpact, isDemoAdmin };
 

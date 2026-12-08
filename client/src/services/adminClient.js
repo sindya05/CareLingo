@@ -1,10 +1,11 @@
 /** Admin portal client — endpoints require the admin custom claim. */
+import { apiUrl } from '../utils/apiBase';
 import { auth } from '../firebase/config';
 
 async function adminFetch(path, options = {}) {
   if (!auth?.currentUser) throw new Error('Not signed in.');
   const token = await auth.currentUser.getIdToken();
-  const res = await fetch(path, {
+  const res = await fetch(apiUrl(path), {
     ...options,
     headers: { Authorization: `Bearer ${token}`, ...(options.headers || {}) },
   });

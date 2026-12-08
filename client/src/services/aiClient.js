@@ -4,12 +4,13 @@
  * and validates everything. The API key never reaches this file.
  * Audio is processed in memory only — nothing is stored locally or remotely by us.
  */
+import { apiUrl } from '../utils/apiBase';
 import { auth } from '../firebase/config';
 
 async function authedFetch(path, options = {}) {
   if (!auth?.currentUser) throw new Error('Not signed in.');
   const token = await auth.currentUser.getIdToken();
-  const res = await fetch(path, {
+  const res = await fetch(apiUrl(path), {
     ...options,
     headers: {
       Authorization: `Bearer ${token}`,

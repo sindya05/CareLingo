@@ -4,12 +4,13 @@
  * All calls hit /api/family/* with the signed-in user's ID token; the backend
  * re-checks consent and granular permissions on every request.
  */
+import { apiUrl } from '../utils/apiBase';
 import { auth } from '../firebase/config';
 
 async function authedFetch(path, options = {}) {
   if (!auth?.currentUser) throw new Error('Not signed in.');
   const token = await auth.currentUser.getIdToken();
-  const res = await fetch(path, {
+  const res = await fetch(apiUrl(path), {
     ...options,
     headers: { Authorization: `Bearer ${token}`, ...(options.headers || {}) },
   });

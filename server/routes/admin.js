@@ -48,15 +48,18 @@ router.post('/queue/skip-absent', verifyAuth(true), wrap(async (req, res) => {
 
 
 router.get('/patients', verifyAuth(true), wrap(async (req, res) => {
-  res.json({ patients: await admin.searchPatients(req.query.search) });
+  const demoAdmin = admin.isDemoAdmin(req);
+  res.json({ patients: await admin.searchPatients(req.query.search, { demoAdmin }), demoRestricted: demoAdmin });
 }));
 
 router.get('/appointments', verifyAuth(true), wrap(async (req, res) => {
+  const demoAdmin = admin.isDemoAdmin(req);
   res.json({ appointments: await admin.listAppointments({
     date: req.query.date || null,
     status: req.query.status || null,
     patientUid: req.query.patientUid || null,
     limit: Number(req.query.limit) || 100,
+    demoAdmin,
   }) });
 }));
 

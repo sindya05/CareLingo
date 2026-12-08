@@ -1,3 +1,4 @@
+import { apiUrl } from '../../utils/apiBase';
 import { useEffect, useState } from 'react';
 
 const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
@@ -7,7 +8,7 @@ async function adminFetch(path, options = {}) {
   const { auth } = await import('../../firebase/config');
   if (!auth?.currentUser) throw new Error('Not signed in.');
   const token = await auth.currentUser.getIdToken();
-  const res = await fetch(path, { ...options, headers: { Authorization: 'Bearer ' + token, ...(options.headers || {}) } });
+  const res = await fetch(apiUrl(path), { ...options, headers: { Authorization: 'Bearer ' + token, ...(options.headers || {}) } });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
     throw new Error(data.error || 'Request failed (' + res.status + ')');

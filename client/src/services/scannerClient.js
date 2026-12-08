@@ -2,12 +2,13 @@
  * Scanner client — image capture/upload, extract and scanned-appointment CRUD.
  * Images are processed in memory only; card images are never stored.
  */
+import { apiUrl } from '../utils/apiBase';
 import { auth } from '../firebase/config';
 
 async function authedFetch(path, options = {}) {
   if (!auth?.currentUser) throw new Error('Not signed in.');
   const token = await auth.currentUser.getIdToken();
-  const res = await fetch(path, {
+  const res = await fetch(apiUrl(path), {
     ...options,
     headers: { Authorization: `Bearer ${token}`, ...(options.headers || {}) },
   });
@@ -40,7 +41,7 @@ export async function prepareImage(file, maxDim = 1600, quality = 0.85) {
 export async function extractCard(blob, lang = 'en') {
   if (!auth?.currentUser) throw new Error('Not signed in.');
   const token = await auth.currentUser.getIdToken();
-  const res = await fetch(`/api/scanner/extract?mimeType=${encodeURIComponent(blob.type || 'image/jpeg')}&lang=${encodeURIComponent(lang)}`, {
+  const res = await fetch(apiUrl(`/api/scanner/extract?mimeType=${encodeURIComponent(blob.type || 'image/jpeg')}&lang=${encodeURIComponent(lang)}`), {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': blob.type || 'image/jpeg' },
     body: blob,

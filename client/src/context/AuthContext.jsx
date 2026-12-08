@@ -1,3 +1,4 @@
+import { apiUrl } from '../utils/apiBase';
 import {
   createContext, useContext, useState, useEffect, useCallback,
 } from 'react';
@@ -224,7 +225,7 @@ export function AuthProvider({ children }) {
     // so force-refresh once and retry the backend check.
     const verify = async () => {
       const idToken = await cred.user.getIdToken(true);
-      return fetch('/api/auth/verify-admin', {
+      return fetch(apiUrl('/api/auth/verify-admin'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
       });
